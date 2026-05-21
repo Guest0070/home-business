@@ -7,6 +7,7 @@ import Login from './pages/Login.jsx';
 
 const pages = {
   dashboard: lazy(() => import('./pages/Dashboard.jsx')),
+  workspace: lazy(() => import('./pages/Workspace.jsx')),
   'delivery-orders': lazy(() => import('./pages/DeliveryOrders.jsx')),
   'do-tracker': lazy(() => import('./pages/DeliveryOrders.jsx')),
   'do-entry': lazy(() => import('./pages/DeliveryOrders.jsx')),

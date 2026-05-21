@@ -11,12 +11,14 @@ import driverRoutes from './routes/driverRoutes.js';
 import deliveryOrderRoutes from './routes/deliveryOrderRoutes.js';
 import exportRoutes from './routes/exportRoutes.js';
 import gpsRoutes from './routes/gpsRoutes.js';
+import googleRoutes from './routes/googleRoutes.js';
 import { factoryRoutes, mineRoutes, vehicleRoutes } from './routes/masterRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import reportRoutes, { dashboard, dashboardCharts, dashboardExceptions } from './routes/reportRoutes.js';
 import routeRoutes from './routes/routeRoutes.js';
 import tripRoutes from './routes/tripRoutes.js';
 import userRoutes from './routes/userRoutes.js';
+import workspaceRoutes from './routes/workspaceRoutes.js';
 import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
@@ -36,7 +38,14 @@ function isPrivateNetworkOrigin(origin) {
   return /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$/i.test(origin);
 }
 
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      'upgrade-insecure-requests': null
+    }
+  },
+  strictTransportSecurity: false
+}));
 app.use(cors({
   credentials: true,
   origin(origin, callback) {
@@ -52,6 +61,7 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 app.get('/health', (_req, res) => res.json({ ok: true }));
 app.use('/api/auth', authRoutes);
+app.use('/api/google', googleRoutes);
 
 app.use('/api', authenticate);
 app.get('/api/dashboard', dashboard);
@@ -71,11 +81,20 @@ app.use('/api/routes', routeRoutes);
 app.use('/api/trips', tripRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/workspace', workspaceRoutes);
 
 if (serveFrontend) {
-  app.use(express.static(frontendDist));
+  app.use(express.static(frontendDist, {
+    index: false,
+    setHeaders(res, filePath) {
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    }
+  }));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api')) return next();
+    res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(frontendDist, 'index.html'));
   });
 }

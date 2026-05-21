@@ -55,7 +55,34 @@ Stop:
 
 ## Linux Or Other Unix-Like Systems
 
-If you are running on Linux:
+For an old Linux laptop, use the one-shot hosted setup. This is the recommended low-RAM mode because it runs one Node backend that also serves the built frontend. No Docker, no Vite dev server.
+
+```bash
+chmod +x ./scripts/linux-one-shot-hosted.sh ./scripts/start-hosted.sh ./scripts/stop-hosted.sh ./scripts/linux-status.sh
+./scripts/linux-one-shot-hosted.sh
+```
+
+Open the URL printed by the script:
+
+```text
+http://LAPTOP-IP:4000
+```
+
+Useful Linux commands after setup:
+
+```bash
+./scripts/linux-status.sh
+./scripts/start-hosted.sh
+./scripts/stop-hosted.sh
+```
+
+If you want custom database credentials or port:
+
+```bash
+APP_PORT=4000 TMS_DB_PASSWORD='your-password' ./scripts/linux-one-shot-hosted.sh
+```
+
+If you are running on Linux in development mode:
 
 ```bash
 ./scripts/start-dev.sh

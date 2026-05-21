@@ -91,13 +91,15 @@ CREATE TABLE IF NOT EXISTS vehicles (
   gps_vehicle_ref VARCHAR(120),
   status vehicle_status NOT NULL DEFAULT 'available',
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS status vehicle_status NOT NULL DEFAULT 'available';
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS chassis_last5 VARCHAR(5);
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS gps_provider VARCHAR(40);
 ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS gps_vehicle_ref VARCHAR(120);
+ALTER TABLE vehicles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE TABLE IF NOT EXISTS drivers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -391,6 +393,162 @@ CREATE TABLE IF NOT EXISTS trip_halt_logs (
   CHECK (ended_at IS NULL OR ended_at >= started_at)
 );
 
+CREATE TABLE IF NOT EXISTS workspace_saved_views (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  table_key VARCHAR(80) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  view_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  is_default BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, table_key, name)
+);
+
+CREATE TABLE IF NOT EXISTS workspace_edit_audit (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  table_key VARCHAR(80) NOT NULL,
+  row_id UUID NOT NULL,
+  field_name VARCHAR(120) NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  edited_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS automation_rules (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name VARCHAR(160) NOT NULL,
+  trigger_key VARCHAR(120) NOT NULL,
+  conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  actions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS automation_execution_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  rule_id UUID REFERENCES automation_rules(id) ON DELETE SET NULL,
+  trigger_key VARCHAR(120) NOT NULL,
+  entity_type VARCHAR(80),
+  entity_id UUID,
+  status VARCHAR(40) NOT NULL DEFAULT 'queued',
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  error_message TEXT,
+  started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS google_oauth_states (
+  state VARCHAR(160) PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  redirect_after TEXT,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS google_oauth_tokens (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  google_email VARCHAR(220),
+  access_token_encrypted TEXT,
+  refresh_token_encrypted TEXT,
+  scope TEXT,
+  token_type VARCHAR(40),
+  expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS google_connected_sheets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  table_key VARCHAR(80) NOT NULL,
+  name VARCHAR(160) NOT NULL,
+  spreadsheet_id VARCHAR(160) NOT NULL,
+  sheet_id BIGINT,
+  sheet_title VARCHAR(160) NOT NULL DEFAULT 'Data',
+  spreadsheet_url TEXT,
+  sync_mode VARCHAR(40) NOT NULL DEFAULT 'two_way_preview',
+  view_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  hidden_columns JSONB NOT NULL DEFAULT '["__tms_id","__tms_sync_status","__tms_row_version","__tms_checksum","__tms_last_updated","__tms_last_synced","__tms_conflict"]'::jsonb,
+  last_synced_at TIMESTAMPTZ,
+  last_pushed_at TIMESTAMPTZ,
+  last_pulled_at TIMESTAMPTZ,
+  last_status VARCHAR(40),
+  last_error TEXT,
+  row_count INT NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, table_key, spreadsheet_id)
+);
+
+CREATE TABLE IF NOT EXISTS google_sheet_row_snapshots (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  connected_sheet_id UUID NOT NULL REFERENCES google_connected_sheets(id) ON DELETE CASCADE,
+  record_id UUID NOT NULL,
+  sheet_row_number INT,
+  row_checksum VARCHAR(128) NOT NULL,
+  row_version VARCHAR(120),
+  last_synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (connected_sheet_id, record_id)
+);
+
+CREATE TABLE IF NOT EXISTS google_sheet_sync_previews (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  connected_sheet_id UUID NOT NULL REFERENCES google_connected_sheets(id) ON DELETE CASCADE,
+  table_key VARCHAR(80) NOT NULL,
+  preview_payload JSONB NOT NULL,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS google_sheet_sync_jobs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name VARCHAR(160) NOT NULL,
+  table_key VARCHAR(80) NOT NULL,
+  sheet_name_pattern VARCHAR(180) NOT NULL,
+  folder_name VARCHAR(180),
+  schedule_label VARCHAR(120),
+  sync_mode VARCHAR(40) NOT NULL DEFAULT 'export_only',
+  view_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT FALSE,
+  last_status VARCHAR(40),
+  last_run_at TIMESTAMPTZ,
+  next_run_at TIMESTAMPTZ,
+  created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS google_sheet_sync_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id UUID REFERENCES google_sheet_sync_jobs(id) ON DELETE CASCADE,
+  connected_sheet_id UUID REFERENCES google_connected_sheets(id) ON DELETE CASCADE,
+  run_type VARCHAR(40) NOT NULL DEFAULT 'manual',
+  status VARCHAR(40) NOT NULL,
+  rows_exported INT NOT NULL DEFAULT 0,
+  rows_failed INT NOT NULL DEFAULT 0,
+  rows_created INT NOT NULL DEFAULT 0,
+  rows_updated INT NOT NULL DEFAULT 0,
+  rows_conflicted INT NOT NULL DEFAULT 0,
+  sheet_url TEXT,
+  error_message TEXT,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  finished_at TIMESTAMPTZ
+);
+
+ALTER TABLE google_sheet_sync_logs ADD COLUMN IF NOT EXISTS connected_sheet_id UUID REFERENCES google_connected_sheets(id) ON DELETE CASCADE;
+ALTER TABLE google_sheet_sync_logs ADD COLUMN IF NOT EXISTS run_type VARCHAR(40) NOT NULL DEFAULT 'manual';
+ALTER TABLE google_sheet_sync_logs ADD COLUMN IF NOT EXISTS rows_created INT NOT NULL DEFAULT 0;
+ALTER TABLE google_sheet_sync_logs ADD COLUMN IF NOT EXISTS rows_updated INT NOT NULL DEFAULT 0;
+ALTER TABLE google_sheet_sync_logs ADD COLUMN IF NOT EXISTS rows_conflicted INT NOT NULL DEFAULT 0;
+
 CREATE INDEX IF NOT EXISTS idx_trips_trip_date ON trips(trip_date);
 CREATE INDEX IF NOT EXISTS idx_trips_driver_id ON trips(driver_id);
 CREATE INDEX IF NOT EXISTS idx_trips_driver_name ON trips(LOWER(driver_name));
@@ -414,6 +572,17 @@ CREATE INDEX IF NOT EXISTS idx_bank_loans_next_due ON bank_loans(next_due_date);
 CREATE INDEX IF NOT EXISTS idx_bank_loan_installments_due ON bank_loan_installments(due_date);
 CREATE INDEX IF NOT EXISTS idx_vehicle_compliance_due ON vehicle_compliance_items(due_date);
 CREATE INDEX IF NOT EXISTS idx_vehicle_compliance_vehicle ON vehicle_compliance_items(vehicle_id, due_date);
+CREATE INDEX IF NOT EXISTS idx_workspace_saved_views_user_table ON workspace_saved_views(user_id, table_key);
+CREATE INDEX IF NOT EXISTS idx_workspace_edit_audit_row ON workspace_edit_audit(table_key, row_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_automation_rules_trigger ON automation_rules(trigger_key, is_active);
+CREATE INDEX IF NOT EXISTS idx_automation_execution_logs_rule ON automation_execution_logs(rule_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_google_oauth_states_user ON google_oauth_states(user_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_google_connected_sheets_user_table ON google_connected_sheets(user_id, table_key, is_active);
+CREATE INDEX IF NOT EXISTS idx_google_sheet_row_snapshots_sheet ON google_sheet_row_snapshots(connected_sheet_id, record_id);
+CREATE INDEX IF NOT EXISTS idx_google_sheet_sync_previews_sheet ON google_sheet_sync_previews(connected_sheet_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_google_sheet_sync_jobs_active ON google_sheet_sync_jobs(is_active, next_run_at);
+CREATE INDEX IF NOT EXISTS idx_google_sheet_sync_logs_job ON google_sheet_sync_logs(job_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_google_sheet_sync_logs_connected ON google_sheet_sync_logs(connected_sheet_id, started_at DESC);
 
 DROP VIEW IF EXISTS delivery_order_progress;
 DROP VIEW IF EXISTS driver_performance;
@@ -452,6 +621,7 @@ SELECT
   t.return_rate_per_ton,
   COALESCE(t.return_freight, 0) AS return_freight,
   t.return_notes,
+  t.notes,
   COALESCE(t.freight, 0) + COALESCE(t.return_freight, 0) AS freight,
   t.created_at,
   t.updated_at,

@@ -10,6 +10,7 @@ import {
   Printer,
   Route,
   ShieldCheck,
+  Table2,
   Truck,
   UserCog,
   WalletCards
@@ -20,7 +21,8 @@ export const navGroups = [
   {
     label: 'Overview',
     items: [
-      { key: 'dashboard', label: 'Dashboard', icon: BarChart3 }
+      { key: 'dashboard', label: 'Dashboard', icon: BarChart3 },
+      { key: 'workspace', label: 'Spreadsheet Mode', icon: Table2 }
     ]
   },
   {

@@ -31,7 +31,11 @@ try {
   }
 } catch (error) {
   console.error('Failed to apply SQL');
-  console.error(error.message);
+  if (error.message) console.error(error.message);
+  if (error.code) console.error(`code: ${error.code}`);
+  if (error.detail) console.error(`detail: ${error.detail}`);
+  if (error.hint) console.error(`hint: ${error.hint}`);
+  if (error.position) console.error(`position: ${error.position}`);
   process.exitCode = 1;
 } finally {
   await pool.end();
