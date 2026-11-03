@@ -102,7 +102,14 @@ These scripts assume Node.js and PostgreSQL are already installed and configured
 ## Login
 
 - Email: `admin@coal-tms.local`
-- Password: `Admin@12345`
+- Password: printed once by `npm run db:setup`
+
+Lost the password, or the login page says the default password is disabled? Run this and save the new password it prints:
+
+```powershell
+cd backend
+npm run admin:password
+```
 
 ## Excel Imports
 

@@ -149,6 +149,8 @@ docker compose exec -T db psql -U tms_user -d tms_db < backend/db/schema.sql
 docker compose exec -T db psql -U tms_user -d tms_db < backend/db/seed.sql
 ```
 
+   After installing backend packages in step 3, run `npm run admin:password` in `backend` to create the admin account.
+
 3. Start backend:
 
 ```bash
@@ -167,10 +169,19 @@ npm install
 npm run dev
 ```
 
-Default login after seeding:
+First login:
 
-- Email: `admin@coal-tms.local`
-- Password: `Admin@12345`
+- `backend/.env` needs a `JWT_SECRET` of at least 32 characters. The server refuses to start without one. Generate it with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+- `npm run db:setup` creates the admin account `admin@coal-tms.local` and prints a random password once.
+- If you applied the SQL files by hand, or lost the password, run `npm run admin:password` in `backend`. Set `ADMIN_PASSWORD` to choose the password instead of generating one.
+- The old default password `Admin@12345` no longer logs in, including on existing databases.
+
+Accounts are created by an admin from the Users page. There is no public sign-up.
+
+Roles:
+
+- `admin` and `company` have full access. Only `admin` manages users, mines, and routes.
+- `user` is for operations staff. It can view delivery orders, vehicles, drivers, routes, compliance, and GPS, and can create trips and halts. It cannot open the dashboard, Spreadsheet Mode, payments, banking, reports, exports, or Google Sheets.
 
 Daily operating guide:
 
@@ -196,7 +207,6 @@ Public hosting from your own PC:
 
 ## API Overview
 
-- `POST /api/auth/register`
 - `POST /api/auth/login`
 - `GET /api/users`, `POST /api/users` (admin only)
 - `GET /api/dashboard`

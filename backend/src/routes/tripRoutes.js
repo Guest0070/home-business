@@ -7,6 +7,7 @@ import {
   importTrips,
   previewTrips
 } from '../controllers/tripExcelController.js';
+import { authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { closeTripHalt, createTrip, createTripHalt, getTrip, listTripHalts, listTrips } from '../controllers/tripController.js';
 
@@ -93,10 +94,10 @@ const closeHaltSchema = z.object({
 });
 
 router.get('/', validate(listSchema), listTrips);
-router.get('/template', downloadTripTemplate);
-router.get('/export', exportTripsWorkbook);
-router.post('/import/preview', upload.single('file'), previewTrips);
-router.post('/import', upload.single('file'), importTrips);
+router.get('/template', authorize('admin', 'company'), downloadTripTemplate);
+router.get('/export', authorize('admin', 'company'), exportTripsWorkbook);
+router.post('/import/preview', authorize('admin', 'company'), upload.single('file'), previewTrips);
+router.post('/import', authorize('admin', 'company'), upload.single('file'), importTrips);
 router.post('/', validate(tripSchema), createTrip);
 router.get('/:id/halts', validate(idSchema), listTripHalts);
 router.post('/:id/halts', validate(haltSchema), createTripHalt);

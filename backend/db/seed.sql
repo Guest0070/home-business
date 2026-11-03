@@ -1,13 +1,5 @@
 BEGIN;
 
-INSERT INTO users (name, email, password_hash, role)
-VALUES (
-  'System Admin',
-  'admin@coal-tms.local',
-  crypt('Admin@12345', gen_salt('bf', 10)),
-  'admin'
-) ON CONFLICT (email) DO NOTHING;
-
 INSERT INTO mines (name, location) VALUES
   ('Dhanbad Mine', 'Dhanbad'),
   ('Korba Mine', 'Korba')

@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { api, getToken } from './api/client.js';
 import Layout from './components/Layout.jsx';
 import { defaultTheme, themes } from './theme.js';
-import { navItems } from './components/Layout.jsx';
+import { canOpenPage, navItems } from './components/Layout.jsx';
 import Login from './pages/Login.jsx';
 
 const pages = {
@@ -65,13 +65,15 @@ export default function App() {
   if (loading) return <div className="p-6 text-slate-600">Loading...</div>;
   if (!user) return <Login onLogin={setUser} />;
 
-  const Page = pages[page] || pages.dashboard;
-  const currentNav = navItems.find((item) => item.key === page);
+  const fallbackPage = canOpenPage('dashboard', user) ? 'dashboard' : 'trips';
+  const activePage = pages[page] && canOpenPage(page, user) ? page : fallbackPage;
+  const Page = pages[activePage];
+  const currentNav = navItems.find((item) => item.key === activePage);
   const pageLabel = currentNav?.label || 'Dashboard';
 
   return (
     <Layout
-      page={page}
+      page={activePage}
       setPage={setPage}
       user={user}
       onLogout={() => setUser(null)}
@@ -80,7 +82,7 @@ export default function App() {
       themes={themes}
     >
       <Suspense fallback={<PageFallback label={pageLabel} />}>
-        <Page user={user} page={page} setPage={setPage} />
+        <Page user={user} page={activePage} setPage={setPage} />
       </Suspense>
     </Layout>
   );

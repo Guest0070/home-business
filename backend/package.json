@@ -6,7 +6,9 @@
   "scripts": {
     "db:schema": "node scripts/apply-sql.js db/schema.sql",
     "db:seed": "node scripts/apply-sql.js db/seed.sql",
-    "db:setup": "node scripts/apply-sql.js db/schema.sql db/seed.sql",
+    "db:setup": "node scripts/apply-sql.js db/schema.sql db/seed.sql && node scripts/set-admin-password.js --if-no-admin",
+    "admin:password": "node scripts/set-admin-password.js",
+    "test": "node --test \"test/**/*.test.js\"",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "start:hosted": "node src/server.js"

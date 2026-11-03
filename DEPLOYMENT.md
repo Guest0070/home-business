@@ -71,7 +71,7 @@ NODE_ENV=production
 PORT=4000
 DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DATABASE
 DATABASE_SSL=false
-JWT_SECRET=use-a-long-random-secret
+JWT_SECRET=<output of: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))">
 JWT_EXPIRES_IN=8h
 SERVE_FRONTEND=true
 FRONTEND_DIST=../frontend/dist
@@ -97,7 +97,10 @@ npm run build
 ```bash
 cd ../backend
 npm run db:schema
+npm run admin:password
 ```
+
+Save the admin password it prints. It is shown only once.
 
 7. Start app:
 
@@ -152,6 +155,6 @@ pm2 save
 - In hosted mode, the frontend and backend come from the same origin, so deployment is simpler.
 - In development mode, frontend and backend stay separate for easier coding.
 - If you use a public domain later, put HTTPS in front of the app.
-- Change the default admin password and `JWT_SECRET` before public deployment.
+- The server refuses to start if `JWT_SECRET` is missing, shorter than 32 characters, or a published example value.
 - If you want to expose from your own PC instead of renting a server, see:
   [PUBLIC-HOSTING.md](C:/Users/divya/Documents/Codex/2026-04-19-i-want-you-to-act-as/tms-coal-logistics/PUBLIC-HOSTING.md)

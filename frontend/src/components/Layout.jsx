@@ -17,12 +17,14 @@ import {
 } from 'lucide-react';
 import { setToken } from '../api/client.js';
 
+const managerRoles = ['admin', 'company'];
+
 export const navGroups = [
   {
     label: 'Overview',
     items: [
-      { key: 'dashboard', label: 'Dashboard', icon: BarChart3 },
-      { key: 'workspace', label: 'Spreadsheet Mode', icon: Table2 }
+      { key: 'dashboard', label: 'Dashboard', icon: BarChart3, roles: managerRoles },
+      { key: 'workspace', label: 'Spreadsheet Mode', icon: Table2, roles: managerRoles }
     ]
   },
   {
@@ -30,7 +32,7 @@ export const navGroups = [
     items: [
       { key: 'delivery-orders', label: 'Delivery Orders', icon: FileText },
       { key: 'trips', label: 'Trips', icon: Route },
-      { key: 'payments', label: 'Payments', icon: CreditCard }
+      { key: 'payments', label: 'Payments', icon: CreditCard, roles: managerRoles }
     ]
   },
   {
@@ -44,8 +46,8 @@ export const navGroups = [
   {
     label: 'Finance',
     items: [
-      { key: 'banking', label: 'Banking', icon: Landmark },
-      { key: 'reports', label: 'Reports', icon: WalletCards }
+      { key: 'banking', label: 'Banking', icon: Landmark, roles: managerRoles },
+      { key: 'reports', label: 'Reports', icon: WalletCards, roles: managerRoles }
     ]
   },
   {
@@ -92,6 +94,12 @@ function getParentPageKey(page) {
   if (String(page).startsWith('bank-')) return 'banking';
   if (String(page).startsWith('compliance-')) return 'compliance';
   return page;
+}
+
+export function canOpenPage(page, user) {
+  const parentKey = getParentPageKey(page);
+  const item = navGroups.flatMap((group) => group.items).find((entry) => entry.key === parentKey);
+  return !item?.roles || item.roles.includes(user?.role);
 }
 
 export default function Layout({ page, setPage, user, onLogout, children, theme, setTheme, themes }) {

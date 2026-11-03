@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, setToken } from '../api/client.js';
 
 export default function Login({ onLogin }) {
-  const [form, setForm] = useState({ email: 'admin@coal-tms.local', password: 'Admin@12345' });
+  const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 

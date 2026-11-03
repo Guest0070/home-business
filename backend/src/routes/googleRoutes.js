@@ -11,13 +11,13 @@ import {
   previewConnectedSheetSync,
   pushConnectedSheet
 } from '../controllers/googleSheetsController.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, authorize } from '../middleware/auth.js';
 
 const router = Router();
 
 router.get('/oauth/callback', googleOAuthCallback);
 
-router.use(authenticate);
+router.use(authenticate, authorize('admin', 'company'));
 router.get('/status', googleStatus);
 router.get('/auth-url', googleAuthUrl);
 router.get('/apps-script/source', appsScriptTemplate);

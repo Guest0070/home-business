@@ -52,7 +52,7 @@ function statusClass(status) {
   return 'bg-slate-100 text-slate-600';
 }
 
-export default function Drivers() {
+export default function Drivers({ user }) {
   const [tab, setTab] = useState('roster');
   const [drivers, setDrivers] = useState([]);
   const [vehicles, setVehicles] = useState([]);
@@ -118,7 +118,7 @@ export default function Drivers() {
       api('/drivers'),
       api('/vehicles'),
       api('/drivers/history'),
-      api('/drivers/salary-payments')
+      user?.role === 'user' ? [] : api('/drivers/salary-payments')
     ]);
     setDrivers(driverRows);
     setVehicles(vehicleRows);

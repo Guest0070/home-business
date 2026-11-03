@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { query } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
+import { isRetiredPassword } from '../utils/passwordPolicy.js';
 
 function createToken(user) {
   return jwt.sign(
@@ -36,6 +37,9 @@ export async function loginUser({ email, password }) {
 
   const ok = await bcrypt.compare(password, user.password_hash);
   if (!ok) throw new ApiError(401, 'Invalid credentials');
+  if (isRetiredPassword(password)) {
+    throw new ApiError(403, 'This default password is disabled. Run "npm run admin:password" in backend on the server to set a new one.');
+  }
 
   delete user.password_hash;
   return { user, token: createToken(user) };

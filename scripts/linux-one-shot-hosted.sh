@@ -126,7 +126,7 @@ write_env_files() {
   if need_command openssl; then
     jwt_secret="$(openssl rand -hex 32)"
   else
-    jwt_secret="local-$(date +%s)-change-me"
+    jwt_secret="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
   fi
 
   cat > "$BACKEND/.env" <<EOF_ENV
@@ -192,7 +192,8 @@ smoke_test() {
   printf '\n\033[1;32mCoal TMS is ready.\033[0m\n'
   printf 'Local:   http://127.0.0.1:%s\n' "$APP_PORT"
   printf 'Network: http://%s:%s\n' "$ip_address" "$APP_PORT"
-  printf '\nLogin: admin@coal-tms.local / Admin@12345\n'
+  printf '\nLogin: admin@coal-tms.local. First-run password is printed above in database setup.\n'
+  printf 'Forgot it? Run: cd %s && npm run admin:password\n' "$BACKEND"
   printf 'Logs:  %s/backend.out.log and %s/backend.err.log\n' "$RUNTIME" "$RUNTIME"
 }
 

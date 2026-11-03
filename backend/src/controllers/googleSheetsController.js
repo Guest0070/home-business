@@ -39,7 +39,7 @@ function isConfigured() {
 }
 
 function encryptionKey() {
-  const secret = process.env.GOOGLE_TOKEN_ENCRYPTION_KEY || process.env.JWT_SECRET || 'dev-google-token-key';
+  const secret = process.env.GOOGLE_TOKEN_ENCRYPTION_KEY || process.env.JWT_SECRET;
   return crypto.createHash('sha256').update(secret).digest();
 }
 

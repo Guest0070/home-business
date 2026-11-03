@@ -19,7 +19,7 @@ import routeRoutes from './routes/routeRoutes.js';
 import tripRoutes from './routes/tripRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import workspaceRoutes from './routes/workspaceRoutes.js';
-import { authenticate } from './middleware/auth.js';
+import { authenticate, authorize } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const app = express();
@@ -64,24 +64,24 @@ app.use('/api/auth', authRoutes);
 app.use('/api/google', googleRoutes);
 
 app.use('/api', authenticate);
-app.get('/api/dashboard', dashboard);
-app.get('/api/dashboard/charts', dashboardCharts);
-app.get('/api/dashboard/exceptions', dashboardExceptions);
+app.get('/api/dashboard', authorize('admin', 'company'), dashboard);
+app.get('/api/dashboard/charts', authorize('admin', 'company'), dashboardCharts);
+app.get('/api/dashboard/exceptions', authorize('admin', 'company'), dashboardExceptions);
 app.use('/api/users', userRoutes);
 app.use('/api/drivers', driverRoutes);
 app.use('/api/delivery-orders', deliveryOrderRoutes);
-app.use('/api/banking', bankingRoutes);
+app.use('/api/banking', authorize('admin', 'company'), bankingRoutes);
 app.use('/api/compliance', complianceRoutes);
 app.use('/api/gps', gpsRoutes);
-app.use('/api/exports', exportRoutes);
+app.use('/api/exports', authorize('admin', 'company'), exportRoutes);
 app.use('/api/vehicles', vehicleRoutes);
 app.use('/api/mines', mineRoutes);
 app.use('/api/factories', factoryRoutes);
 app.use('/api/routes', routeRoutes);
 app.use('/api/trips', tripRoutes);
-app.use('/api/payments', paymentRoutes);
-app.use('/api/reports', reportRoutes);
-app.use('/api/workspace', workspaceRoutes);
+app.use('/api/payments', authorize('admin', 'company'), paymentRoutes);
+app.use('/api/reports', authorize('admin', 'company'), reportRoutes);
+app.use('/api/workspace', authorize('admin', 'company'), workspaceRoutes);
 
 if (serveFrontend) {
   app.use(express.static(frontendDist, {

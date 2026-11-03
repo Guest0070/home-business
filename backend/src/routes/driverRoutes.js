@@ -115,7 +115,7 @@ const salaryPaymentIdSchema = z.object({
 
 router.get('/', validate(listSchema), listDrivers);
 router.get('/history', listDriverHistory);
-router.get('/salary-payments', validate(salaryPaymentListSchema), listDriverSalaryPayments);
+router.get('/salary-payments', authorize('admin', 'company'), validate(salaryPaymentListSchema), listDriverSalaryPayments);
 router.get('/template', authorize('admin', 'company'), downloadDriverTemplate);
 router.get('/export', authorize('admin', 'company'), exportDrivers);
 router.post('/import/preview', authorize('admin', 'company'), upload.single('file'), previewDrivers);
