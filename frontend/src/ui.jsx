@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronDown, FileText, Paperclip, Search, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, shrinkPhoto } from './lib/api.js';
+import { inApp, saveFile } from './lib/phone.js';
 import { stages, today, words } from './lib/format.js';
 
 // ---------------------------------------------------------------- number plate
@@ -316,7 +317,12 @@ export function Files({ type, id, canAdd, label = 'Photos and papers' }) {
     setBusy(false);
     load();
   };
-  const open = (file) => attempt(async () => { setView({ ...file, url: URL.createObjectURL(await api.blob(`/files/${file.id}`)) }); });
+  const open = (file) => attempt(async () => {
+    const blob = await api.blob(`/files/${file.id}`);
+    // Android's web view cannot show a PDF, so the phone opens it in its own viewer.
+    if (inApp && file.mime_type === 'application/pdf') await saveFile(blob, file.file_name);
+    else setView({ ...file, blob, url: URL.createObjectURL(blob) });
+  }, null);
   const remove = async () => {
     if (!(await confirm({ title: `Remove ${view.file_name}?`, action: 'Remove file' }))) return;
     if (await attempt(() => api.del(`/files/${view.id}`))) { setView(null); load(); }
@@ -326,7 +332,7 @@ export function Files({ type, id, canAdd, label = 'Photos and papers' }) {
       <div className="files-head"><strong>{label}</strong>{canAdd && <label className="btn btn-plain"><Paperclip size={16} aria-hidden />{busy ? 'Adding…' : 'Add photo or PDF'}<input type="file" hidden multiple accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy} onChange={add} /></label>}</div>
       {files?.length === 0 && <p className="quiet">None yet.</p>}
       <ul>{files?.map((file) => <li key={file.id}><button type="button" onClick={() => open(file)}><FileText size={16} aria-hidden /><span>{file.label || file.file_name}</span></button></li>)}</ul>
-      {view && <Dialog title={view.label || view.file_name} wide onClose={() => setView(null)} foot={<>{canAdd && <Button kind="quiet" onClick={remove}>Remove</Button>}<a className="btn btn-plain" href={view.url} download={view.file_name}>Download</a></>}>{view.mime_type === 'application/pdf' ? <iframe className="viewer" title={view.file_name} src={view.url} /> : <img className="viewer" src={view.url} alt={view.label || view.file_name} />}</Dialog>}
+      {view && <Dialog title={view.label || view.file_name} wide onClose={() => setView(null)} foot={<>{canAdd && <Button kind="quiet" onClick={remove}>Remove</Button>}<Button onClick={() => saveFile(view.blob, view.file_name)}>{inApp ? 'Save to phone' : 'Download'}</Button></>}>{view.mime_type === 'application/pdf' ? <iframe className="viewer" title={view.file_name} src={view.url} /> : <img className="viewer" src={view.url} alt={view.label || view.file_name} />}</Dialog>}
     </div>
   );
 }

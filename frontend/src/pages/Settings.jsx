@@ -88,6 +88,22 @@ function Backups() {
   const [busy, setBusy] = useState(false);
   return <Loaded load={load}>{(b) => <Panel title="Backups" note={b.automatic ? `One is made every day while the server is on. The newest ${b.keep} are kept.` : 'Automatic backups are switched off in backend/.env.'} flush actions={<Button kind="primary" busy={busy} onClick={async () => { setBusy(true); await attempt(() => api.post('/settings/backups'), 'Backup made'); setBusy(false); load.reload(); }}>Back up now</Button>}><div className="panel-body stack"><Notice>{b.last_error}</Notice><Notice tone="amber">These files sit on the same computer as the app, in {b.folder}. If that disk fails, both are lost. Copy the folder to a pen drive or cloud drive every week.</Notice></div><Table rows={b.files} rowKey={(x) => x.name} empty="No backups yet." columns={[{ key: 'n', label: 'File', render: (x) => x.name }, { key: 'd', label: 'Made', render: (x) => dateTime(x.created_at) }, { key: 's', label: 'Size', num: true, render: (x) => `${number(x.size / 1048576, 1)} MB` }]} /></Panel>}</Loaded>;
 }
+function PhoneApp() {
+  const here = window.location.origin;
+  const host = window.location.hostname;
+  const thisPc = ['localhost', '127.0.0.1', '::1'].includes(host);
+  const office = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
+  return (
+    <Panel title="Android app" note="Same screens and logins, with notifications, and drivers can work without signal.">
+      <div className="stack">
+        {thisPc ? <Notice tone="amber">Phones cannot use this address. Open this page with the “Phones and PCs” address that the start script prints, then come back here.</Notice>
+          : <>{office && <Notice tone="amber">{here} works only on the office Wi-Fi. Drivers on the road need an internet address for the server. The README explains how, under “Use it from outside the office”.</Notice>}
+            <p>1. Open this page on the phone: <strong>{here}/app.html</strong></p><p>2. Install the app from there, then press <strong>Connect the app</strong>.</p><p>3. Sign in with the same login as here. Drivers sign in with their phone number.</p>
+            <div className="actions" style={{ justifyContent: 'flex-start' }}><a className="btn btn-primary" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`Coal TMS app / ऐप\n${here}/app.html`)}`}>Send the page on WhatsApp</a><a className="btn btn-plain" href="/app.html">Open the page</a></div></>}
+      </div>
+    </Panel>
+  );
+}
 export default function Settings({ parts }) {
   const can = useCan();
   const { accept } = useSession();
@@ -97,8 +113,8 @@ export default function Settings({ parts }) {
   if (changing) return <ChangePassword onCancel={() => setChanging(false)} onDone={(r) => { accept(r); setChanging(false); toast('Password changed. Other devices are signed out.'); }} />;
   return (
     <Page title="Settings" actions={<Button onClick={() => setChanging(true)}>Change my password</Button>}>
-      <Tabs value={tab} onChange={(t) => go(`/settings/${t}`)} items={[can('money.view') && ['company', 'Company'], ['places', 'Parties, mines, routes'], can('users.manage') && ['logins', 'Logins'], can('audit.view') && ['history', 'History'], can('settings.write') && ['backups', 'Backups']]} />
-      {tab === 'company' && <Company />}{tab === 'places' && <Places />}{tab === 'logins' && can('users.manage') && <Logins />}{tab === 'history' && <History />}{tab === 'backups' && <Backups />}
+      <Tabs value={tab} onChange={(t) => go(`/settings/${t}`)} items={[can('money.view') && ['company', 'Company'], ['places', 'Parties, mines, routes'], can('users.manage') && ['logins', 'Logins'], can('audit.view') && ['history', 'History'], can('settings.write') && ['backups', 'Backups'], ['phone', 'Phone app']]} />
+      {tab === 'company' && <Company />}{tab === 'places' && <Places />}{tab === 'logins' && can('users.manage') && <Logins />}{tab === 'history' && <History />}{tab === 'backups' && <Backups />}{tab === 'phone' && <PhoneApp />}
     </Page>
   );
 }

@@ -20,7 +20,8 @@ export function publicUser(user) {
   };
 }
 
-const createToken = (user) => jwt.sign({ id: user.id, v: user.token_version }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '12h' });
+// The phone app stays signed in for a month, like any phone app. Switching the login off or resetting its password still ends it at once.
+const createToken = (user, app = false) => jwt.sign({ id: user.id, v: user.token_version, ...(app && { app: true }) }, process.env.JWT_SECRET, { expiresIn: app ? '30d' : process.env.JWT_EXPIRES_IN || '12h' });
 
 // ---- slowing down password guessing -------------------------------------------------
 const attempts = new Map();
@@ -53,7 +54,7 @@ export function isLocalRequest(req) {
   return /^(::1|(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.))/.test(req.socket.remoteAddress || '');
 }
 
-export async function loginUser({ login, password }, req) {
+export async function loginUser({ login, password, device }, req) {
   const identifier = login.trim().toLowerCase();
   const ip = req.ip || '';
   check(`u:${identifier}`, 8);
@@ -72,7 +73,7 @@ export async function loginUser({ login, password }, req) {
   }
   attempts.delete(`u:${identifier}`);
   await query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
-  return { user: publicUser(user), token: createToken(user) };
+  return { user: publicUser(user), token: createToken(user, device === 'app') };
 }
 
 export async function changePassword(user, { current_password: current, new_password: next }) {
@@ -88,7 +89,7 @@ export async function changePassword(user, { current_password: current, new_pass
     'UPDATE users SET password_hash = $1, must_change_password = FALSE, token_version = token_version + 1, updated_at = NOW() WHERE id = $2 RETURNING *',
     [await bcrypt.hash(next, 11), user.id]
   );
-  return { user: publicUser(updated.rows[0]), token: createToken(updated.rows[0]) };
+  return { user: publicUser(updated.rows[0]), token: createToken(updated.rows[0], user.in_app) };
 }
 
 // ---- first run ----------------------------------------------------------------------

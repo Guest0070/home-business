@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
+import { inApp } from '../lib/phone.js';
 import { Button, Notice } from '../ui.jsx';
 
 function useSubmit(work) {
@@ -17,7 +18,7 @@ const Input = ({ label, hint, ...rest }) => <label className="field"><span>{labe
 export function SignIn({ onDone, message }) {
   const [setup, setSetup] = useState(false);
   useEffect(() => { api.get('/auth/setup').then((r) => setSetup(r.needed)).catch(() => {}); }, []);
-  const [busy, problem, submit] = useSubmit(async (form) => onDone(await api.post('/auth/login', form)));
+  const [busy, problem, submit] = useSubmit(async (form) => onDone(await api.post('/auth/login', { ...form, ...(inApp && { device: 'app' }) })));
   if (setup) return <Setup onDone={onDone} />;
   return (
     <div className="gate"><form onSubmit={submit}>
@@ -36,7 +37,7 @@ function Setup({ onDone }) {
     <div className="gate"><form onSubmit={submit}>
       <div><h1>Set up Coal TMS</h1><p className="quiet">Create the owner’s login. This happens once.</p></div>
       <Notice>{problem}</Notice>
-      <Input label="Setup code" name="code" inputMode="numeric" required autoFocus hint="Printed in the server window, and in runtime/backend.out.log" />
+      <Input label="Setup code" name="code" inputMode="numeric" required autoFocus hint="Printed in the server window, and in runtime/backend.log" />
       <Input label="Company name" name="company_name" required />
       <Input label="Your name" name="name" autoComplete="name" required />
       <Input label="Email" name="email" type="email" autoComplete="username" required />

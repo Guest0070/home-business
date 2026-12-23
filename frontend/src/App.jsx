@@ -4,6 +4,7 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { api, getToken, setToken, whenSignedOut } from './lib/api.js';
 import { go, Session, useLoad, useRoute } from './lib/hooks.js';
+import { shareSession } from './lib/phone.js';
 import Find from './Find.jsx';
 import { FeedbackProvider } from './ui.jsx';
 import { ChangePassword, SignIn } from './pages/SignIn.jsx';
@@ -76,16 +77,30 @@ function Office({ user, signOut }) {
   );
 }
 
+// A driver's app must open with no signal, so his name and role are kept on the phone. Office screens need the server anyway.
+const driverKey = 'tms_driver_user';
+const remember = (user) => { try { if (user?.role === 'driver' && !user.must_change_password) localStorage.setItem(driverKey, JSON.stringify(user)); else { localStorage.removeItem(driverKey); localStorage.removeItem('tms_driver_trips'); } } catch { /* private window */ } };
+const remembered = () => { try { return JSON.parse(localStorage.getItem(driverKey)); } catch { return null; } };
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [checking, setChecking] = useState(Boolean(getToken()));
   const [message, setMessage] = useState('');
-  const accept = useCallback((result) => { if (result.token) setToken(result.token); setUser(result.user); setMessage(''); }, []);
-  const signOut = useCallback(() => { setToken(null); setUser(null); go('/'); }, []);
-  useEffect(() => whenSignedOut((why) => { setToken(null); setUser(null); setMessage(why); }), []);
+  const accept = useCallback((result) => {
+    if (result.token) setToken(result.token);
+    remember(result.user);
+    shareSession(getToken());
+    setUser(result.user);
+    setMessage('');
+  }, []);
+  const signOut = useCallback(() => { setToken(null); remember(null); shareSession(null); setUser(null); go('/'); }, []);
+  useEffect(() => whenSignedOut((why) => { setToken(null); remember(null); shareSession(null); setUser(null); setMessage(why); }), []);
   useEffect(() => {
     if (!getToken()) return;
-    api.get('/auth/me').then(accept).catch((error) => { if (error.status !== 401) setMessage(error.message); }).finally(() => setChecking(false));
+    api.get('/auth/me').then(accept).catch((error) => {
+      const known = remembered();
+      if (!error.status && known) setUser(known); else if (error.status !== 401) setMessage(error.message);
+    }).finally(() => setChecking(false));
   }, [accept]);
   const session = useMemo(() => ({ user, signOut, accept }), [user, signOut, accept]);
   if (checking) return <div className="gate" />;

@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
+import { excelRows } from '../utils/upload.js';
 import { normaliseText, parseDateText } from '../utils/excelValues.js';
 
 const columns = [
@@ -381,6 +382,6 @@ export async function buildDeliveryOrderExportWorkbook() {
 
   const sheet = workbook.addWorksheet('DeliveryOrders');
   styleSheet(sheet);
-  sheet.addRows(result.rows);
+  sheet.addRows(excelRows(result));
   return workbook;
 }

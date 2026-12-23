@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sign">#0B5A42</color>
+    <color name="plate">#FFC800</color>
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sign</item>
+        <item name="android:statusBarColor">@color/sign</item>
+        <item name="android:navigationBarColor">@color/sign</item>
+        <item name="android:colorAccent">@color/plate</item>
+    </style>
+</resources>

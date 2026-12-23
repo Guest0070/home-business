@@ -1,0 +1,4 @@
+* { box-sizing: border-box; margin: 0; } body { font: 18px/1.5 system-ui, sans-serif; background: #eceeed; color: #16201c; }
+header { display: flex; align-items: center; gap: 12px; background: #0b5a42; color: #fff; padding: 14px 18px; } header img { border-radius: 8px; } h1 { font-size: 24px; } h2 { font-size: 21px; margin-bottom: 4px; }
+main { max-width: 560px; margin: 0 auto; padding: 18px; display: grid; gap: 16px; } section { background: #fff; border: 1px solid #cfd6d3; border-radius: 6px; padding: 18px; } section[hidden] { display: none; } section p + p, .big + p { margin-top: 14px; }
+.big { display: block; margin-top: 14px; padding: 15px; border-radius: 6px; background: #ffc800; border: 2px solid #111; color: #111; text-align: center; font-weight: 700; font-size: 20px; text-decoration: none; } .big.plain { background: #0b5a42; border-color: #0b5a42; color: #fff; } a { color: #0b5a42; } strong { overflow-wrap: anywhere; }

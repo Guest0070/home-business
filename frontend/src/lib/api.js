@@ -1,3 +1,5 @@
+import { saveFile } from './phone.js';
+
 const base = import.meta.env.VITE_API_URL
   || (import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:4000/api` : `${window.location.origin}/api`);
 const tokenKey = 'tms_token';
@@ -44,12 +46,7 @@ export const api = {
   },
   blob: async (path) => (await request(path)).blob(),
   download: async (path, filename) => {
-    const url = URL.createObjectURL(await (await request(path)).blob());
-    const link = Object.assign(document.createElement('a'), { href: url, download: filename });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    await saveFile(await (await request(path)).blob(), filename);
   }
 };
 

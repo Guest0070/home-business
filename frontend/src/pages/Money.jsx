@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { amountInWords, date, fullDate, money, moneyExact, moneyShort, number, route, today, tons } from '../lib/format.js';
 import { go, useCan, useLoad, useRoute } from '../lib/hooks.js';
+import { printPage } from '../lib/phone.js';
 import { bankOptions, nameOptions, useMasters } from '../lib/masters.js';
 import { Button, DateRange, Empty, Facts, FormDialog, ImportDialog, Loaded, matches, Notice, Page, Panel, Plate, presets, SearchBox, Table, Tabs, Tag, useFeedback } from '../ui.jsx';
 
@@ -94,7 +95,7 @@ function InvoiceDetail({ id }) {
   return (
     <div className="printing-paper"><Page back={['invoices', '#/invoices']} title={i ? <>{i.invoice_no}<Tag value={i.payment_status} /></> : 'Invoice'} note={i?.factory_name} actions={i && <>
       {can('billing.write') && i.status === 'issued' && <Button kind="quiet" onClick={async () => { const reason = await confirm({ title: `Cancel invoice ${i.invoice_no}?`, body: 'Its trips can then be billed again. The number is kept and never reused. Any payment on it moves to the party’s other invoices.', reason: 'Why is it cancelled?', action: 'Cancel invoice', cancel: 'Keep invoice' }); if (reason && await attempt(() => api.post(`/invoices/${id}/cancel`, { reason }), 'Invoice cancelled')) load.reload(); }}>Cancel invoice</Button>}
-      {Number(i.balance) > 0 && <a className="btn btn-plain" href={remind} target="_blank" rel="noreferrer">Remind on WhatsApp</a>}{can('billing.write') && Number(i.balance) > 0 && <Button onClick={() => setPaying(true)}>Record payment</Button>}<Button kind="primary" onClick={() => window.print()}>Print or save PDF</Button></>}>
+      {Number(i.balance) > 0 && <a className="btn btn-plain" href={remind} target="_blank" rel="noreferrer">Remind on WhatsApp</a>}{can('billing.write') && Number(i.balance) > 0 && <Button onClick={() => setPaying(true)}>Record payment</Button>}<Button kind="primary" onClick={() => printPage()}>Print or save PDF</Button></>}>
       <Loaded load={load}>{() => <div className="stack">{i.cancel_reason && <Notice>Cancelled: {i.cancel_reason}</Notice>}<div className="no-print"><Panel><Facts items={[['Total', moneyExact(i.total_amount)], ['Paid', moneyExact(i.paid_amount)], ['Left', moneyExact(i.balance), i.payment_status === 'overdue' ? 'red' : ''], ['Due', fullDate(i.due_date)], ...i.payments.map((p) => [`${{ receipt: 'Received', tds: 'TDS', shortage_deduction: 'Shortage' }[p.payment_type]}, ${date(p.payment_date)}`, moneyExact(p.amount)])]} /></Panel></div><InvoicePaper i={i} /></div>}</Loaded>
       {paying && <PaymentForm party={{ id: i.factory_id }} invoice={i} onClose={() => setPaying(false)} onSaved={() => { setPaying(false); load.reload(); }} />}
     </Page></div>
@@ -141,7 +142,7 @@ function Statement({ id }) {
   const [paying, setPaying] = useState(false);
   const s = load.data;
   return (
-    <div className="printing-paper"><Page back={['payments', '#/payments']} title={s?.party.name || 'Party account'} note={s && [s.party.phone, s.party.gstin].filter(Boolean).join(', ')} actions={<>{Number(s?.party.uninvoiced_freight) > 0 && can('billing.write') && <a className="btn btn-plain" href={`#/invoices/new?party=${id}`}>Bill {moneyShort(s.party.uninvoiced_freight)}</a>}{can('billing.write') && <Button onClick={() => setPaying(true)}>Record payment</Button>}<Button kind="primary" onClick={() => window.print()}>Print or save PDF</Button></>}>
+    <div className="printing-paper"><Page back={['payments', '#/payments']} title={s?.party.name || 'Party account'} note={s && [s.party.phone, s.party.gstin].filter(Boolean).join(', ')} actions={<>{Number(s?.party.uninvoiced_freight) > 0 && can('billing.write') && <a className="btn btn-plain" href={`#/invoices/new?party=${id}`}>Bill {moneyShort(s.party.uninvoiced_freight)}</a>}{can('billing.write') && <Button onClick={() => setPaying(true)}>Record payment</Button>}<Button kind="primary" onClick={() => printPage()}>Print or save PDF</Button></>}>
       <div className="toolbar"><DateRange from={from} to={to} onChange={(a, b) => setRange([a, b])} /></div>
       <Loaded load={load}>{() => (
         <article className="paper"><div className="two"><div><h1>{settings.data?.company_name}</h1><p>{settings.data?.address}</p></div><div style={{ textAlign: 'right' }}><h1>Account statement</h1><p>{s.party.name}</p><p>{fullDate(s.from)} to {fullDate(s.to)}</p></div></div>

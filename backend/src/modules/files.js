@@ -21,11 +21,15 @@ export function detectType(data) {
 }
 export const fileUpload = uploadFile(['.jpg', '.jpeg', '.png', '.webp', '.pdf'], 6);
 
-export async function storeFile({ entityType, entityId, label, file, userId }) {
+export async function storeFile({ entityType, entityId, label, file, userId, once = false }) {
   const mime = detectType(file.buffer);
   if (!mime) throw new ApiError(400, 'Only photos and PDF files can be attached');
   return withTransaction(async (client) => {
     if (!(await client.query(`SELECT 1 FROM ${owners[entityType]} WHERE id = $1`, [entityId])).rows[0]) throw new ApiError(404, 'The record for this file was not found');
+    if (once) {
+      const same = (await client.query('SELECT id, label, file_name, mime_type, size_bytes, created_at FROM attachments WHERE entity_type = $1 AND entity_id = $2 AND size_bytes = $3 AND data = $4 LIMIT 1', [entityType, entityId, file.size, file.buffer])).rows[0];
+      if (same) return same;
+    }
     const count = (await client.query('SELECT COUNT(*)::INT AS n FROM attachments WHERE entity_type = $1 AND entity_id = $2', [entityType, entityId])).rows[0].n;
     if (count >= 20) throw new ApiError(409, 'This record already has 20 files');
     return (await client.query(

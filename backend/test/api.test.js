@@ -490,6 +490,59 @@ test('statistics agree with the trips they come from', async () => {
   assert.equal(empty.earlier, null); assert.equal(empty.now.trips, 0);
 });
 
+test('updates kept on a phone without signal arrive once, with their own time', async () => {
+  const driver = ok(await owner.post('/drivers', { name: 'Offline Driver', phone: '9811111111', license_no: 'OFF-1' }), 201);
+  const truck = ok(await owner.post('/vehicles', { vehicle_no: 'CG04ZZ0001', ownership: 'own' }), 201);
+  const login = ok(await owner.post('/users', { name: 'Offline Driver', phone: '9811111111', role: 'driver', driver_id: driver.id }), 201);
+  const first = ok(await as().post('/auth/login', { login: '9811111111', password: login.temporary_password, device: 'app' }));
+  const session = ok(await as(first.token).post('/auth/password', { current_password: login.temporary_password, new_password: 'truck-driver' }));
+  const claims = JSON.parse(Buffer.from(session.token.split('.')[1], 'base64url'));
+  assert.equal(claims.exp - claims.iat, 30 * 86400, 'the app stays signed in for 30 days, also after a new password');
+  const phone = as(session.token);
+  const t = ok(await owner.post('/trips', { trip_date: day(0), vehicle_id: truck.id, driver_id: driver.id, weight_tons: 30, status: 'planned' }), 201);
+  const id = t.trip?.id || t.id;
+  const notices = ok(await phone.get('/notices'));
+  assert.deepEqual(notices.map((x) => x.id), [`trip-${id}`]);
+  assert.ok(ok(await owner.get('/notices')).every((x) => x.id && x.title && x.link.startsWith('/')));
+
+  const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString();
+  const send = async (path, body, status = 200) => { ok(await phone.post(`/me/trips/${id}${path}`, body), status); return ok(await phone.post(`/me/trips/${id}${path}`, body), status); };
+  await send('/status', { status: 'loading', at: ago(9) });
+  const left = ago(8);
+  await send('/status', { status: 'in_transit', weight_tons: 29.5, at: left });
+  await send('/halt', { halt_type: 'breakdown', at: ago(6) }, 201);
+  await send('/halt/end', { at: ago(4) });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const photo = () => { const form = new FormData(); form.append('file', new Blob([png]), 'slip.png'); return form; };
+  const one = ok(await phone.post(`/me/trips/${id}/photo`, photo()), 201);
+  assert.equal(ok(await phone.post(`/me/trips/${id}/photo`, photo()), 201).id, one.id);
+  await send('/status', { status: 'delivered', received_tons: 29.4, at: ago(1) });
+  const saved = ok(await owner.get(`/trips/${id}`));
+  assert.equal(new Date(saved.loaded_at).toISOString(), left);
+  const hours = (a, b) => Math.round((new Date(b) - new Date(a)) / 3600e3);
+  assert.equal(hours(saved.loaded_at, saved.delivered_at), 7);
+  assert.equal(saved.halts.length, 1);
+  assert.equal(hours(saved.halts[0].started_at, saved.halts[0].ended_at), 2);
+
+  // A phone with a wrong clock cannot write the future or last year.
+  const next = ok(await owner.post('/trips', { trip_date: day(0), vehicle_id: truck.id, driver_id: driver.id, weight_tons: 30, status: 'loading' }), 201);
+  const nextId = next.trip?.id || next.id;
+  ok(await phone.post(`/me/trips/${nextId}/status`, { status: 'in_transit', weight_tons: 30, at: '2031-01-01T00:00:00Z' }));
+  assert.ok(Math.abs(Date.now() - new Date(ok(await owner.get(`/trips/${nextId}`)).loaded_at)) < 60000);
+  ok(await move(nextId, 'delivered', { received_tons: 30 }));
+});
+
+test('amounts in the trips file are numbers Excel can add', async () => {
+  const res = await owner.get('/trips/export');
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(res.body);
+  const sheet = book.getWorksheet('Trips');
+  assert.ok(sheet.rowCount > 5);
+  const column = sheet.getRow(1).values.indexOf('weight_tons');
+  assert.ok(column > 0 && sheet.getRow(1).font.bold);
+  for (let i = 2; i <= sheet.rowCount; i += 1) assert.ok([null, 'number'].includes(sheet.getRow(i).getCell(column).value === null ? null : typeof sheet.getRow(i).getCell(column).value));
+});
+
 test('hostile text stays text', async () => {
   ok(await owner.post('/mines', { name: "=cmd|'/c calc'!A1" }), 201);
   await trip({ trip_date: day(-1), notes: '=HYPERLINK("http://x")' });

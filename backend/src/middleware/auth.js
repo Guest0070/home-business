@@ -20,6 +20,7 @@ export async function authenticate(req, _res, next) {
     );
     const user = result.rows[0];
     if (!user || user.token_version !== (claims.v ?? 0)) throw new ApiError(401, 'Your session has ended. Please sign in again.');
+    user.in_app = claims.app === true;
     req.user = user;
     if (user.must_change_password && !['/api/auth/me', '/api/auth/password'].includes(req.originalUrl.split('?')[0])) {
       throw new ApiError(403, 'Choose a new password first', { mustChangePassword: true });

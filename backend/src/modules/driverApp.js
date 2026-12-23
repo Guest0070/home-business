@@ -18,6 +18,11 @@ router.use((req, _res, next) => (req.user.driver_id ? next() : next(new ApiError
 const columns = `t.id, t.trip_date, t.lr_number, t.status, t.vehicle_no, t.mine_name, t.factory_name, t.distance_km, t.weight_tons, t.received_tons, t.do_number, t.notes, t.loaded_at, t.delivered_at,
   (SELECT row_to_json(h) FROM (SELECT halt_type, started_at FROM trip_halt_logs WHERE trip_id = t.id AND ended_at IS NULL LIMIT 1) h) AS halt,
   (SELECT COUNT(*)::INT FROM attachments a WHERE a.entity_type = 'trip' AND a.entity_id = t.id) AS photos`;
+// The phone keeps updates while there is no signal and sends them later, with the time they happened.
+// The same update can arrive twice when only the answer was lost, so a repeat is accepted quietly.
+const happened = z.string().datetime({ offset: true }).optional();
+const whenHappened = (text) => { const time = Date.parse(text || ''); return time <= Date.now() && time > Date.now() - 7 * 86400000 ? new Date(time) : null; };
+const openHalt = async (id) => (await query('SELECT * FROM trip_halt_logs WHERE trip_id = $1 AND ended_at IS NULL', [id])).rows[0];
 async function ownTrip(req) {
   const row = (await query('SELECT id, status FROM trips WHERE id = $1 AND driver_id = $2', [req.params.id, req.user.driver_id])).rows[0];
   if (!row) throw new ApiError(404, 'This trip is not yours');
@@ -34,21 +39,27 @@ router.get('/', handle(async (req) => {
 }));
 router.get('/cash', handle((req) => cashStatement(req.user.driver_id)));
 router.post('/trips/:id/status', validate(idParam), validate(body({
-  status: z.enum(['loading', 'in_transit', 'delivered']), weight_tons: f.optNumber(0.1, 200), received_tons: f.optNumber(0, 200)
+  status: z.enum(['loading', 'in_transit', 'delivered']), weight_tons: f.optNumber(0.1, 200), received_tons: f.optNumber(0, 200), at: happened
 })), handle(async (req) => {
   const trip = await ownTrip(req);
+  if (trip.status === req.body.status) return { ok: true, repeated: true };
   const forward = { planned: ['loading'], loading: ['in_transit'], in_transit: ['delivered'] };
   if (!forward[trip.status]?.includes(req.body.status)) throw new ApiError(409, 'The office has already changed this trip. Refresh the page.');
-  await withTransaction((client) => moveTrip(client, trip.id, req.body));
+  await withTransaction((client) => moveTrip(client, trip.id, req.body, { at: whenHappened(req.body.at) }));
   return { ok: true };
 }));
-router.post('/trips/:id/halt', validate(idParam), validate(body({ halt_type: z.enum(['breakdown', 'rto_stop', 'loading_delay', 'unloading_delay', 'other']), location: f.optText(240), notes: f.optText(500) })), handle(async (req) => {
+router.post('/trips/:id/halt', validate(idParam), validate(body({ halt_type: z.enum(['breakdown', 'rto_stop', 'loading_delay', 'unloading_delay', 'other']), location: f.optText(240), notes: f.optText(500), at: happened })), handle(async (req) => {
   await ownTrip(req);
-  return startHalt(req.params.id, req.body, req.user.id);
+  const open = await openHalt(req.params.id);
+  if (open?.halt_type === req.body.halt_type && open.reported_by === req.user.id) return open;
+  return startHalt(req.params.id, { ...req.body, at: whenHappened(req.body.at) }, req.user.id);
 }, 201));
-router.post('/trips/:id/halt/end', validate(idParam), handle(async (req) => { await ownTrip(req); return endHalt(req.params.id); }));
+router.post('/trips/:id/halt/end', validate(idParam), validate(body({ at: happened })), handle(async (req) => {
+  await ownTrip(req);
+  return (await openHalt(req.params.id)) ? endHalt(req.params.id, whenHappened(req.body.at)) : { ok: true, repeated: true };
+}));
 router.post('/trips/:id/photo', validate(idParam), fileUpload, handle(async (req) => {
   const trip = await ownTrip(req);
-  return storeFile({ entityType: 'trip', entityId: trip.id, label: req.body.label || 'Photo from driver', file: req.file, userId: req.user.id });
+  return storeFile({ entityType: 'trip', entityId: trip.id, label: req.body.label || 'Photo from driver', file: req.file, userId: req.user.id, once: true });
 }, 201));
 export default router;

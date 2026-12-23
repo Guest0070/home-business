@@ -22,6 +22,11 @@ const duplicateMessages = {
 };
 
 export function errorHandler(error, _req, res, _next) {
+  if (res.headersSent) { // a download that failed half way: break it off so nobody keeps a cut file
+    console.error(error);
+    res.destroy();
+    return;
+  }
   let statusCode = error.statusCode || 500;
   let message = error.message;
   if (error.code === 'TMS01') statusCode = 409;

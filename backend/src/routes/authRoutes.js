@@ -23,7 +23,7 @@ router.post('/setup', validate(body({
 router.post('/login', (req, _res, next) => {
   if (req.body && req.body.login === undefined) req.body.login = req.body.email;
   next();
-}, validate(body({ login: f.text(180), password: z.string().min(1).max(200) })), handle((req) => loginUser(req.body, req)));
+}, validate(body({ login: f.text(180), password: z.string().min(1).max(200), device: z.enum(['app']).optional() })), handle((req) => loginUser(req.body, req)));
 router.get('/me', authenticate, handle((req) => ({ user: publicUser(req.user) })));
 router.post('/password', authenticate, validate(body({ current_password: z.string().min(1).max(200), new_password: z.string().min(1).max(200) })),
   handle((req) => changePassword(req.user, req.body)));

@@ -3,6 +3,7 @@ import { query, withTransaction } from '../config/db.js';
 import { today } from '../config/env.js';
 import { recordDriverStatus, syncAssignments } from './driverStatus.js';
 import { ApiError } from '../utils/apiError.js';
+import { excelRows } from '../utils/upload.js';
 import { normaliseText, parseDateText } from '../utils/excelValues.js';
 
 const columns = [
@@ -274,7 +275,7 @@ export async function buildDriverExportWorkbook() {
 
   const sheet = workbook.addWorksheet('Drivers');
   styleSheet(sheet);
-  sheet.addRows(result.rows);
+  sheet.addRows(excelRows(result));
   return workbook;
 }
 

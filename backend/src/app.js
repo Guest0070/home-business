@@ -10,6 +10,7 @@ import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import bankingRoutes from './modules/banking.js';
 import { hireRoutes, invoiceRoutes, paymentRoutes } from './modules/billing.js';
+import noticeRoutes, { sendAndroidApp } from './modules/phone.js';
 import driverAppRoutes from './modules/driverApp.js';
 import driverRoutes from './modules/drivers.js';
 import fileRoutes from './modules/files.js';
@@ -48,11 +49,12 @@ if (process.env.NODE_ENV !== 'test') app.use(morgan(isProduction ? ':date[iso] :
 app.get('/health', async (_req, res) => {
   try {
     await query('SELECT 1');
-    res.json({ ok: true });
+    res.json({ ok: true, app: 'coal-tms' });
   } catch {
     res.status(503).json({ ok: false, message: 'Database is not reachable' });
   }
 });
+app.get('/coal-tms.apk', sendAndroidApp);
 app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 app.use('/api/auth', authRoutes);
 app.use('/api/google', googleRoutes);
@@ -79,6 +81,7 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/exports', exportRoutes);
 app.use('/api/files', fileRoutes);
 app.use('/api/me', driverAppRoutes);
+app.use('/api/notices', noticeRoutes);
 app.use('/api/workspace', workspaceRoutes);
 app.use('/api', notFound);
 
@@ -90,8 +93,9 @@ if (process.env.SERVE_FRONTEND === 'true') {
     }
   }));
   app.get('*', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(path.join(frontendDist, 'index.html'));
+    // Checked on every visit, but kept, so the phone app can still open where there is no signal.
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(frontendDist, 'index.html'), { cacheControl: false });
   });
 }
 app.use(notFound);

@@ -3,6 +3,7 @@ import { query, withTransaction } from '../config/db.js';
 import { today } from '../config/env.js';
 import { saveTrip } from './tripService.js';
 import { ApiError } from '../utils/apiError.js';
+import { excelRows, streamSheet } from '../utils/upload.js';
 import { normaliseText, parseDateText } from '../utils/excelValues.js';
 
 const columns = [
@@ -33,7 +34,7 @@ const columns = [
 ];
 
 function styleSheet(sheet) {
-  sheet.views = [{ state: 'frozen', ySplit: 1 }];
+  if (!sheet.views?.length) sheet.views = [{ state: 'frozen', ySplit: 1 }];
   sheet.columns = columns;
   sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
   sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
@@ -569,7 +570,7 @@ export async function buildTripTemplateWorkbook() {
   return workbook;
 }
 
-export async function buildTripExportWorkbook() {
+export async function sendTripExport(res) {
   const result = await query(
     `SELECT
       t.trip_date,
@@ -605,12 +606,5 @@ export async function buildTripExportWorkbook() {
      ORDER BY t.trip_date DESC, t.created_at DESC`
   );
 
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'Coal TMS';
-  workbook.created = new Date();
-
-  const sheet = workbook.addWorksheet('Trips');
-  styleSheet(sheet);
-  sheet.addRows(result.rows);
-  return workbook;
+  await streamSheet(res, 'trips-export.xlsx', 'Trips', styleSheet, excelRows(result));
 }

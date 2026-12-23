@@ -4,7 +4,7 @@ import { query, withTransaction } from '../config/db.js';
 import { can, redact } from '../config/permissions.js';
 import { validate } from '../middleware/validate.js';
 import { getTripRow, moveTrip, saveExpenses, saveTrip } from '../services/tripService.js';
-import { buildTripExportWorkbook, buildTripTemplateWorkbook, importTripsFromWorkbook, previewTripWorkbook } from '../services/tripExcelService.js';
+import { sendTripExport, buildTripTemplateWorkbook, importTripsFromWorkbook, previewTripWorkbook } from '../services/tripExcelService.js';
 import { ApiError } from '../utils/apiError.js';
 import { body, f, idParam } from '../utils/fields.js';
 import { allow, handle } from '../utils/handler.js';
@@ -74,7 +74,7 @@ router.get('/', validate(z.object({
 }));
 
 router.get('/template', allow('trips.write'), handle(async (_req, res) => sendWorkbook(res, await buildTripTemplateWorkbook(), 'trip-import-template.xlsx')));
-router.get('/export', allow('money.view'), handle(async (_req, res) => sendWorkbook(res, await buildTripExportWorkbook(), 'trips-export.xlsx')));
+router.get('/export', allow('money.view'), handle(async (_req, res) => sendTripExport(res)));
 router.post('/import/preview', allow('money.view'), allow('trips.write'), excel, handle((req) => previewTripWorkbook(req.file.buffer)));
 router.post('/import', allow('money.view'), allow('trips.write'), excel, handle((req) => importTripsFromWorkbook(req.file.buffer, req.user.id)));
 
@@ -149,15 +149,15 @@ export async function startHalt(tripId, input, userId) {
   if (!trip) throw new ApiError(404, 'Trip not found');
   if (!['loading', 'in_transit'].includes(trip.status)) throw new ApiError(409, 'Only a trip that is loading or on the road can be stopped');
   const row = await query(
-    `INSERT INTO trip_halt_logs (trip_id, halt_type, location, notes, reported_by)
-     SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM trip_halt_logs WHERE trip_id = $1 AND ended_at IS NULL) RETURNING *`,
-    [tripId, input.halt_type, input.location || null, input.notes || null, userId]
+    `INSERT INTO trip_halt_logs (trip_id, halt_type, location, notes, reported_by, started_at)
+     SELECT $1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()) WHERE NOT EXISTS (SELECT 1 FROM trip_halt_logs WHERE trip_id = $1 AND ended_at IS NULL) RETURNING *`,
+    [tripId, input.halt_type, input.location || null, input.notes || null, userId, input.at || null]
   );
   if (!row.rows[0]) throw new ApiError(409, 'This trip is already marked as stopped');
   return row.rows[0];
 }
-export async function endHalt(tripId) {
-  const row = await query('UPDATE trip_halt_logs SET ended_at = NOW() WHERE trip_id = $1 AND ended_at IS NULL RETURNING *', [tripId]);
+export async function endHalt(tripId, at = null) {
+  const row = await query('UPDATE trip_halt_logs SET ended_at = GREATEST(COALESCE($2::timestamptz, NOW()), started_at) WHERE trip_id = $1 AND ended_at IS NULL RETURNING *', [tripId, at]);
   if (!row.rows[0]) throw new ApiError(409, 'This trip is not marked as stopped');
   return row.rows[0];
 }

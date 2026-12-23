@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
 import { syncAssignments } from './driverStatus.js';
 import { ApiError } from '../utils/apiError.js';
+import { excelRows } from '../utils/upload.js';
 import { normaliseText } from '../utils/excelValues.js';
 
 const columns = [
@@ -200,7 +201,7 @@ export async function buildVehicleExportWorkbook() {
 
   const sheet = workbook.addWorksheet('Vehicles');
   styleSheet(sheet);
-  sheet.addRows(result.rows);
+  sheet.addRows(excelRows(result));
   return workbook;
 }
 

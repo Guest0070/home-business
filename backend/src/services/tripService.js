@@ -182,7 +182,7 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
   return { action: old ? 'update' : 'create', trip: await getTripRow(client, id) };
 }
 
-export async function moveTrip(client, id, { status, weight_tons: weight, received_tons: received, reason }, { canApprove = false } = {}) {
+export async function moveTrip(client, id, { status, weight_tons: weight, received_tons: received, reason }, { canApprove = false, at = null } = {}) {
   const trip = (await client.query('SELECT * FROM trips WHERE id = $1 FOR UPDATE', [id])).rows[0];
   if (!trip) throw new ApiError(404, 'Trip not found');
   if (trip.status === status) return getTripRow(client, id);
@@ -200,14 +200,14 @@ export async function moveTrip(client, id, { status, weight_tons: weight, receiv
   if (status === 'closed' && !(Number(newWeight) > 0)) throw new ApiError(400, 'Enter the loaded weight before closing the trip');
   await client.query(
     `UPDATE trips SET status = $1::trip_status, weight_tons = $2, received_tons = COALESCE($3, received_tons),
-      loaded_at = CASE WHEN $1::text = 'in_transit' THEN COALESCE(loaded_at, NOW()) WHEN $1::text IN ('planned', 'loading') THEN NULL ELSE loaded_at END,
-      delivered_at = CASE WHEN $1::text = 'delivered' THEN COALESCE(delivered_at, NOW()) WHEN $1::text IN ('planned', 'loading', 'in_transit') THEN NULL ELSE delivered_at END,
+      loaded_at = CASE WHEN $1::text = 'in_transit' THEN COALESCE(loaded_at, $6::timestamptz, NOW()) WHEN $1::text IN ('planned', 'loading') THEN NULL ELSE loaded_at END,
+      delivered_at = CASE WHEN $1::text = 'delivered' THEN COALESCE(delivered_at, GREATEST($6::timestamptz, loaded_at), NOW()) WHEN $1::text IN ('planned', 'loading', 'in_transit') THEN NULL ELSE delivered_at END,
       closed_at = CASE WHEN $1::text = 'closed' THEN NOW() ELSE NULL END,
       cancel_reason = CASE WHEN $1::text = 'cancelled' THEN $4 ELSE NULL END, updated_at = NOW()
      WHERE id = $5`,
-    [status, newWeight, given(received) ? received : null, reason || null, id]
+    [status, newWeight, given(received) ? received : null, reason || null, id, at]
   );
-  if (!active.includes(status)) await client.query('UPDATE trip_halt_logs SET ended_at = GREATEST(NOW(), started_at) WHERE trip_id = $1 AND ended_at IS NULL', [id]);
+  if (!active.includes(status)) await client.query('UPDATE trip_halt_logs SET ended_at = GREATEST(COALESCE($2::timestamptz, NOW()), started_at) WHERE trip_id = $1 AND ended_at IS NULL', [id, at]);
   await syncAssignments(client, { vehicleIds: [trip.vehicle_id], driverIds: [trip.driver_id] });
   return getTripRow(client, id);
 }
