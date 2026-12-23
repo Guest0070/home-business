@@ -28,7 +28,7 @@ paymentRoutes.get('/', handle(async (req) => (await query(
 paymentRoutes.post('/', allow('billing.write'), validate(body({
   factory_id: f.optUuid(), delivery_order_id: f.optUuid(), bank_account_id: f.optUuid(), payment_date: f.date(), amount: f.number0(), tds_amount: f.number0(), shortage_amount: f.number0(),
   mode: f.optText(40), reference_no: f.optText(120), narration: f.optText(500), notes: f.optText(),
-  allocations: z.array(z.object({ invoice_id: z.string().uuid(), amount: z.coerce.number().positive() })).max(200).optional()
+  allocations: z.array(z.object({ invoice_id: z.guid(), amount: z.coerce.number().positive() })).max(200).optional()
 })), handle((req) => withTransaction((c) => recordReceipt(c, req.body, req.user.id)), 201));
 paymentRoutes.delete('/:id', allow('billing.write'), validate(idParam), handle((req) => withTransaction((c) => deleteReceipt(c, req.params.id))));
 paymentRoutes.get('/ledger', handle(async () => (await query('SELECT * FROM party_ledger WHERE is_active OR pending_balance <> 0 ORDER BY pending_balance DESC, factory_name')).rows));
@@ -85,7 +85,7 @@ invoiceRoutes.get('/:id', validate(idParam), handle(async (req) => {
 }));
 invoiceRoutes.post('/', allow('billing.write'), validate(body({
   factory_id: f.uuid(), invoice_date: f.date(), credit_days: f.optNumber(0, 365), gst_mode: z.enum(['rcm', 'forward', 'none']).optional(), gst_rate: f.optNumber(0, 40), notes: f.optText(1000),
-  legs: z.array(z.object({ trip_id: z.string().uuid(), leg: z.enum(['out', 'return']) })).min(1, 'Choose at least one trip').max(500)
+  legs: z.array(z.object({ trip_id: z.guid(), leg: z.enum(['out', 'return']) })).min(1, 'Choose at least one trip').max(500)
 })), handle((req) => withTransaction((c) => createInvoice(c, req.body, req.user.id)), 201));
 invoiceRoutes.post('/:id/cancel', allow('billing.write'), validate(idParam), validate(body({ reason: f.text(300, 3) })), handle((req) => withTransaction((c) => cancelInvoice(c, req.params.id, req.body.reason))));
 

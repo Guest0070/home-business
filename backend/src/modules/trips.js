@@ -16,7 +16,7 @@ const tripStatus = z.enum(['planned', 'loading', 'in_transit', 'delivered', 'clo
 const positive = () => z.preprocess((v) => (v === '' ? null : v), z.union([z.null(), z.coerce.number().positive('Must be more than zero').max(100000)]).optional());
 const money = () => z.preprocess((v) => (v === '' ? null : v), z.union([z.null(), z.coerce.number().min(0).max(1e7)]).optional());
 const text = (max) => z.union([z.null(), z.string().trim().max(max)]).optional();
-const ref = () => z.preprocess((v) => (v === '' ? null : v), z.union([z.null(), z.string().uuid('Choose one from the list')]).optional());
+const ref = () => z.preprocess((v) => (v === '' ? null : v), z.union([z.null(), z.guid('Choose one from the list')]).optional());
 
 const expense = z.object({
   diesel_litres: f.optNumber(), diesel_cost: f.optNumber(), driver_allowance: f.optNumber(), toll: f.optNumber(),
@@ -42,7 +42,7 @@ function withoutHiddenMoney(user, input) {
 router.use(allow('ops.view'));
 
 router.get('/', validate(z.object({
-  body: z.any(), params: z.any(),
+  body: z.any().optional(), params: z.any().optional(),
   query: z.object({
     from: f.optDate(), to: f.optDate(), status: f.optText(80), vehicleId: f.optUuid(), driverId: f.optUuid(), factoryId: f.optUuid(),
     orderId: f.optUuid(), search: f.optText(80), papers: f.optText(10), diesel: f.optText(5),

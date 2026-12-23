@@ -8,8 +8,7 @@ module.exports = {
       env: {
         NODE_ENV: 'production',
         SERVE_FRONTEND: 'true',
-        FRONTEND_DIST: '../frontend/dist',
-        PORT: 4000
+        FRONTEND_DIST: '../frontend/dist'
       }
     }
   ]

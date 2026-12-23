@@ -59,7 +59,7 @@ boardRoutes.get('/find', handle(async (req) => {
 
 // ---------------------------------------------------------------- reports
 export const reportRoutes = Router();
-const range = z.object({ body: z.any(), params: z.any(), query: z.object({ from: f.optDate(), to: f.optDate() }).passthrough() });
+const range = z.object({ body: z.any().optional(), params: z.any().optional(), query: z.object({ from: f.optDate(), to: f.optDate() }).passthrough() });
 reportRoutes.use(allow('reports.view'));
 reportRoutes.get('/summary', validate(range), handle(async (req) => {
   const to = req.query.to || today();

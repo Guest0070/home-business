@@ -91,7 +91,7 @@ vehicleRoutes.get('/:id', validate(idParam), handle(async (req) => {
 }));
 vehicleRoutes.post('/', allow('fleet.write'), validate(body(vehicleShape)), handle((req) => withTransaction((c) => insertRow(c, 'vehicles', req.body)), 201));
 vehicleRoutes.put('/:id', allow('fleet.write'), validate(idParam), validate(body(vehicleShape)), handle((req) => updateRow(db, 'vehicles', req.params.id, { ...req.body, updated_at: new Date() }, 'Truck')));
-vehicleRoutes.patch('/:id/status', allow('fleet.write'), validate(idParam), validate(z.object({ body: vehicleStatus, query: z.any(), params: z.any() })), handle((req) => withTransaction(async (client) => {
+vehicleRoutes.patch('/:id/status', allow('fleet.write'), validate(idParam), validate(z.object({ body: vehicleStatus, query: z.any().optional(), params: z.any().optional() })), handle((req) => withTransaction(async (client) => {
   const busy = await client.query("SELECT lr_number FROM trips WHERE vehicle_id = $1 AND status IN ('loading', 'in_transit') LIMIT 1", [req.params.id]);
   if (busy.rows[0] && req.body.status !== 'repair') throw new ApiError(409, `This truck is on trip ${busy.rows[0].lr_number || ''}. Mark the trip delivered to free it.`);
   return updateRow(client, 'vehicles', req.params.id, { status: req.body.status, updated_at: new Date() }, 'Truck');
@@ -204,7 +204,7 @@ challanRoutes.get('/', handle(async (req) => (await query(
    WHERE ($1::text IS NULL OR c.status = $1) ORDER BY c.offence_date DESC, c.created_at DESC LIMIT 1000`, [req.query.status || null])).rows));
 challanRoutes.post('/', allow('fleet.write', 'cash.write'), validate(body(challanShape)), handle((req) => withTransaction((c) => addChallan(c, req.body, req.user.id)), 201));
 challanRoutes.post('/bulk', allow('fleet.write', 'cash.write'), validate(body({
-  rows: z.array(z.object({ challan_no: z.string(), vehicle_no: z.string(), offence_date: z.string(), amount: z.any(), offence: z.any(), location: z.any() })).min(1, 'Paste at least one row').max(300)
+  rows: z.array(z.object({ challan_no: z.string(), vehicle_no: z.string(), offence_date: z.string(), amount: z.any().optional(), offence: z.any().optional(), location: z.any().optional() })).min(1, 'Paste at least one row').max(300)
 })), handle((req) => withTransaction(async (client) => {
   const vehicles = new Map((await client.query('SELECT id, vehicle_no FROM vehicles')).rows.map((v) => [v.vehicle_no.replace(/[^A-Z0-9]/gi, '').toUpperCase(), v.id]));
   const known = new Set((await client.query('SELECT challan_no FROM traffic_challans')).rows.map((r) => r.challan_no));
@@ -225,7 +225,7 @@ challanRoutes.post('/bulk', allow('fleet.write', 'cash.write'), validate(body({
   return result;
 })));
 challanRoutes.post('/pay', allow('cash.write'), validate(body({
-  items: z.array(z.object({ id: z.string().uuid(), paid_amount: z.coerce.number().min(0).max(1e7) })).min(1, 'Choose at least one challan').max(300),
+  items: z.array(z.object({ id: z.guid(), paid_amount: z.coerce.number().min(0).max(1e7) })).min(1, 'Choose at least one challan').max(300),
   paid_on: f.date(), payment_ref: f.optText(120), bank_account_id: f.optUuid()
 })), handle((req) => withTransaction(async (client) => {
   if (req.body.bank_account_id && !can(req.user, 'bank.write')) throw new ApiError(403, 'Your login cannot post to a bank account');

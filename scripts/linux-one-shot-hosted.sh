@@ -3,17 +3,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND="$ROOT/backend"
-FRONTEND="$ROOT/frontend"
-RUNTIME="$ROOT/runtime"
 
 APP_PORT="${APP_PORT:-4000}"
 DB_NAME="${TMS_DB_NAME:-tms_db}"
 DB_USER="${TMS_DB_USER:-tms_user}"
-DB_PASSWORD="${TMS_DB_PASSWORD:-tms_password}"
+DB_PASSWORD="${TMS_DB_PASSWORD:-}"
 DB_HOST="${TMS_DB_HOST:-127.0.0.1}"
 DB_PORT="${TMS_DB_PORT:-5432}"
 
-mkdir -p "$RUNTIME"
 
 say() {
   printf '\n\033[1;32m==>\033[0m %s\n' "$1"
@@ -61,7 +58,7 @@ run_sudo() {
 
 install_apt_prereqs() {
   if ! need_command apt-get; then
-    warn "apt-get not found. Install Node.js 18+, npm, PostgreSQL, curl, and git manually, then rerun this script."
+    warn "apt-get not found. Install Node.js 20+, npm, PostgreSQL, curl, and git manually, then rerun this script."
     return
   fi
 
@@ -74,7 +71,7 @@ install_apt_prereqs() {
     node_major="$(node -p "Number(process.versions.node.split('.')[0])" 2>/dev/null || echo 0)"
   fi
 
-  if [ "$node_major" -lt 18 ]; then
+  if [ "$node_major" -lt 20 ]; then
     say "Installing Node.js 20 LTS"
     curl -fsSL https://deb.nodesource.com/setup_20.x | run_sudo bash -
     run_sudo apt-get install -y nodejs
@@ -114,86 +111,10 @@ ensure_database() {
   run_sudo -u postgres psql -d "$DB_NAME" -c "GRANT ALL PRIVILEGES ON DATABASE ${DB_NAME} TO ${DB_USER};" >/dev/null
 }
 
-write_env_files() {
-  say "Writing production env files"
-  local ip_address
-  ip_address="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  if [ -z "$ip_address" ]; then
-    ip_address="127.0.0.1"
-  fi
-
-  local jwt_secret
-  if need_command openssl; then
-    jwt_secret="$(openssl rand -hex 32)"
-  else
-    jwt_secret="local-$(date +%s)-change-me"
-  fi
-
-  cat > "$BACKEND/.env" <<EOF_ENV
-NODE_ENV=production
-PORT=${APP_PORT}
-DATABASE_URL=postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}
-DATABASE_SSL=false
-JWT_SECRET=${jwt_secret}
-JWT_EXPIRES_IN=8h
-CLIENT_ORIGIN=http://localhost:${APP_PORT},http://127.0.0.1:${APP_PORT},http://${ip_address}:${APP_PORT}
-SERVE_FRONTEND=true
-FRONTEND_DIST=../frontend/dist
-WHEELSEYE_PORTAL_URL=https://wheelseye.com/portal/
-WHEELSEYE_API_BASE_URL=
-WHEELSEYE_API_TOKEN=
-EOF_ENV
-
-  cat > "$FRONTEND/.env" <<'EOF_ENV'
-VITE_API_URL=
-EOF_ENV
-
-  chmod 600 "$BACKEND/.env" || true
-}
-
-install_node_modules() {
-  say "Installing backend packages"
-  (cd "$BACKEND" && npm ci --omit=dev)
-
-  say "Installing frontend packages"
-  (cd "$FRONTEND" && npm ci)
-}
-
-setup_database_schema() {
-  say "Applying database schema and seed"
-  (cd "$BACKEND" && npm run db:setup)
-}
-
-build_frontend() {
-  say "Building frontend for low-RAM hosted mode"
-  (cd "$FRONTEND" && NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=1024}" npm run build)
-}
-
-start_app() {
-  say "Starting hosted app"
-  "$ROOT/scripts/start-hosted.sh"
-}
-
-smoke_test() {
-  say "Smoke testing app"
-  sleep 3
-  if ! curl -fsS "http://127.0.0.1:${APP_PORT}/health" >/dev/null; then
-    warn "Health check failed. Last backend error log:"
-    tail -n 80 "$RUNTIME/backend.err.log" 2>/dev/null || true
-    fail "Backend did not pass health check."
-  fi
-
-  local ip_address
-  ip_address="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  if [ -z "$ip_address" ]; then
-    ip_address="127.0.0.1"
-  fi
-
-  printf '\n\033[1;32mCoal TMS is ready.\033[0m\n'
-  printf 'Local:   http://127.0.0.1:%s\n' "$APP_PORT"
-  printf 'Network: http://%s:%s\n' "$ip_address" "$APP_PORT"
-  printf '\nLogin: admin@coal-tms.local / Admin@12345\n'
-  printf 'Logs:  %s/backend.out.log and %s/backend.err.log\n' "$RUNTIME" "$RUNTIME"
+write_env_file() {
+  say "Writing backend/.env"
+  sed "s#^DATABASE_URL=.*#DATABASE_URL=postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}#; s#^PORT=.*#PORT=${APP_PORT}#; s#^NODE_ENV=.*#NODE_ENV=production#; s#^SERVE_FRONTEND=.*#SERVE_FRONTEND=true#" "$BACKEND/.env.example" > "$BACKEND/.env"
+  chmod 600 "$BACKEND/.env"
 }
 
 main() {
@@ -206,18 +127,22 @@ main() {
 
   local node_major
   node_major="$(node -p "Number(process.versions.node.split('.')[0])")"
-  if [ "$node_major" -lt 18 ]; then
-    fail "Node.js 18+ is required. Current: $(node --version)"
+  if [ "$node_major" -lt 20 ]; then
+    fail "Node.js 20+ is required. Current: $(node --version)"
   fi
 
   start_postgres
-  ensure_database
-  write_env_files
-  install_node_modules
-  setup_database_schema
-  build_frontend
-  start_app
-  smoke_test
+  if [ -f "$BACKEND/.env" ]; then
+    say "Keeping the database and settings already in backend/.env"
+  else
+    if [ -z "$DB_PASSWORD" ]; then
+      DB_PASSWORD="$(node -e "console.log(require('crypto').randomBytes(18).toString('hex'))")"
+    fi
+    case "$DB_PASSWORD" in *[!A-Za-z0-9_-]*) fail "Use only letters, numbers, - and _ in TMS_DB_PASSWORD" ;; esac
+    ensure_database
+    write_env_file
+  fi
+  node "$ROOT/scripts/app.mjs" start
 }
 
 main "$@"

@@ -1,215 +1,118 @@
-# Coal Logistics Transport Management System
+# Coal TMS
 
-Production-oriented Transport Management System for coal logistics businesses that move coal from mines to factories using owned and market trucks.
+Runs a coal transport business from one place: trucks, drivers, trips, delivery orders, challans, repairs, invoices, payments and bank accounts. One server, one PostgreSQL database, and any browser in the office or on a phone.
 
-## Stack
+## What it does
 
-- Backend: Node.js, Express, PostgreSQL, JWT
-- Frontend: React, Vite, Tailwind CSS
-- Database: PostgreSQL schema with views for profit, ledger, dashboard, reports
+| Area | What you get |
+|---|---|
+| Today | Where every truck is, what is stuck, what is not billed, who owes you |
+| Trips | Planned, loading, on the road, delivered, closed. Loading and delivery slips as photos. Coal shortage against your limit |
+| Trucks | Own and hired trucks, papers with expiry warnings, challans, workshop jobs, and a day-by-day chart that shows idle days |
+| Drivers | Trips, leave, salary, and the cash each driver is holding |
+| Money | GST invoices, part payments, TDS, account statements, hired truck owners, bank accounts, statement import, loans and EMIs |
+| Reports | Profit by truck, driver, route and party, and CSV files for Tally or Zoho |
+| Spreadsheet | Edit many rows like Excel, with undo and history |
+| Driver phone | Drivers sign in with their phone number and see only their own trips, in Hindi or English |
 
-## Folder Structure
+Press `Ctrl K` (or **Find** on a phone) to jump to any truck, driver, LR, party or invoice.
+
+## Start it
+
+You need [Node.js](https://nodejs.org) 20 or newer and PostgreSQL 14 or newer.
+
+**Ubuntu or Debian, new computer.** This installs everything and starts the app:
+
+```bash
+./scripts/linux-one-shot-hosted.sh
+```
+
+**Windows:** `.\scripts\start-hosted.ps1` (stop with `.\scripts\stop-hosted.ps1`)
+
+**Mac or Linux:** `./scripts/start-hosted.sh` (stop with `./scripts/stop-hosted.sh`)
+
+If PostgreSQL is not set up yet and you have Docker, run `docker compose up -d` first. It matches the address already in `backend/.env.example`. For your own PostgreSQL, put its address in `DATABASE_URL` in `backend/.env`.
+
+The script installs what is missing, builds the screens, updates the database and prints the address. On the first run it also prints a **setup code**. Open the address, type the code and make the owner login. There is no default password.
+
+To look around with made-up data, use a separate empty database:
+
+```bash
+cd backend
+DEMO_PASSWORD=choose-one npm run db:demo
+```
+
+The script refuses to touch a database that already has trucks or trips.
+
+## Update from the old version
+
+1. Stop the app and take a backup of the database: `pg_dump --format=custom --file=before-update.dump "YOUR DATABASE_URL"`
+2. Get the new code and run the start script. The database is updated by itself, and your data stays.
+3. Sign in on the server computer. If you still use `admin@coal-tms.local` with the old default password, it only works from that computer, and you must choose a new one.
+4. Open **Settings, Logins**. Old roles were carried over: `admin` is Owner, `company` is Manager, and `user` is Dispatch. Check that each person has the right one.
+5. Open **Settings, Company** and ask your CA which GST choice applies to you before making the first invoice.
+
+Trips older than three days were marked delivered, because the old app never recorded delivery. The spreadsheet lets you correct them in bulk.
+
+## Who can do what
+
+| | Owner | Manager | Accounts | Dispatch | View only | Driver |
+|---|---|---|---|---|---|---|
+| Trips | Edit | Edit | Edit | Edit | See | Own trips |
+| Trucks, drivers, delivery orders | Edit | Edit | See | Edit | See | No |
+| Rates, profit, bank, salary | Yes | Yes | Yes | No | No | No |
+| Logins, company settings, backups | Yes | No | No | No | No | No |
+
+The exact list is in `backend/src/config/permissions.js`. The server checks it on every request and leaves money fields out of the answer for people who may not see them.
+
+## Backups
+
+The server makes one backup a day in `runtime/backups` and keeps 30. The owner can see the list and make one now in **Settings, Backups**. A backup on the same computer does not help if that computer breaks, so copy one to another place every week.
+
+To restore into a new, empty database:
+
+```bash
+pg_restore --no-owner --dbname="postgres://USER:PASSWORD@localhost:5432/NEW_DATABASE" coal-tms-DATE.dump
+```
+
+Backups need `pg_dump` of the same or a newer version than the server. Set `PG_DUMP` in `backend/.env` if it is not found.
+
+## Use it from outside the office
+
+Do not open port 4000 on your router. Use a tunnel that gives you HTTPS, such as Cloudflare Tunnel, pointed at `http://127.0.0.1:4000`, and set `TRUST_PROXY=1` in `backend/.env`. Without that line, login limits treat all visitors as one person.
+
+On a server that should start the app after a reboot:
+
+```bash
+npm install -g pm2
+node scripts/app.mjs prepare
+pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
+```
+
+## Settings
+
+All of them are in `backend/.env`, with notes in [`backend/.env.example`](backend/.env.example). Never put `backend/.env` on GitHub. WheelsEye opens in its own portal, because live GPS needs API access from them. Google Sheets export needs your own Google client ID.
+
+## Change the code
+
+```bash
+node scripts/app.mjs start dev    # live reload on http://127.0.0.1:5173
+node scripts/app.mjs status
+```
 
 ```text
-tms-coal-logistics/
-  docker-compose.yml
-  backend/
-    .env.example
-    package.json
-    db/
-      schema.sql
-      seed.sql
-    src/
-      app.js
-      server.js
-      config/db.js
-      controllers/
-      middleware/
-      routes/
-      services/
-      utils/
-  frontend/
-    .env.example
-    package.json
-    index.html
-    tailwind.config.js
-    postcss.config.js
-    src/
-      main.jsx
-      App.jsx
-      api/client.js
-      components/
-      pages/
+backend/db/migrations   numbered database changes. Add a new file, never edit an old one
+backend/db/views.sql    all calculations: profit, dues, shortage, driver cash
+backend/src/modules     one file for each area of the app
+backend/test            tests
+frontend/src/pages      one file for each screen
+frontend/src/driver     the driver phone screen
+frontend/src/ui.jsx     shared buttons, forms and tables
 ```
 
-## Setup Without Docker
-
-This repository includes a no-Docker native PostgreSQL option for Windows. PostgreSQL binaries can live inside `tools/pgsql`, and the data directory can live inside `runtime/postgres-data`.
-
-If native PostgreSQL has already been initialized for this project, start everything with:
-
-```powershell
-.\scripts\start-dev.ps1
-```
-
-Start for your whole local network:
-
-```powershell
-.\scripts\start-network.ps1
-```
-
-Stop everything:
-
-```powershell
-.\scripts\stop-dev.ps1
-```
-
-Stop the local PostgreSQL server with:
-
-```powershell
-.\scripts\stop-postgres.ps1
-```
-
-## Hosted Mode
-
-If you want one simple URL instead of separate frontend and backend ports, use hosted mode:
-
-```powershell
-.\scripts\start-hosted.ps1
-```
-
-This builds the frontend and serves it from the Express backend.
-
-Open:
-
-- Local: `http://127.0.0.1:4000`
-- Network: `http://YOUR-LAPTOP-IP:4000`
-
-Stop hosted mode:
-
-```powershell
-.\scripts\stop-hosted.ps1
-```
-
-You can also use any PostgreSQL database:
-
-- Local native PostgreSQL installed on Windows
-- A PostgreSQL database on another machine
-- A managed PostgreSQL provider
-
-Update `backend/.env`:
-
-```bash
-DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DATABASE
-DATABASE_SSL=false
-```
-
-For managed PostgreSQL providers that require TLS:
-
-```bash
-DATABASE_SSL=true
-```
-
-Then apply the database schema and seed data using Node:
+The tests make and delete their own databases, so the user in the address needs the right to create databases. Use a local PostgreSQL, never the real one:
 
 ```bash
 cd backend
-cp .env.example .env
-npm install
-npm run db:setup
+TEST_DATABASE_URL=postgres://USER:PASSWORD@localhost:5432/postgres npm test
 ```
-
-Start the backend:
-
-```bash
-npm run dev
-```
-
-Start the frontend:
-
-```bash
-cd ../frontend
-cp .env.example .env
-npm install
-npm run dev
-```
-
-## Setup With Docker
-
-1. Start PostgreSQL:
-
-```bash
-docker compose up -d db
-```
-
-2. Create schema and seed data:
-
-```bash
-docker compose exec -T db psql -U tms_user -d tms_db < backend/db/schema.sql
-docker compose exec -T db psql -U tms_user -d tms_db < backend/db/seed.sql
-```
-
-3. Start backend:
-
-```bash
-cd backend
-cp .env.example .env
-npm install
-npm run dev
-```
-
-4. Start frontend:
-
-```bash
-cd frontend
-cp .env.example .env
-npm install
-npm run dev
-```
-
-Default login after seeding:
-
-- Email: `admin@coal-tms.local`
-- Password: `Admin@12345`
-
-Daily operating guide:
-
-[HOW-TO-RUN.md](C:/Users/divya/Documents/Codex/2026-04-19-i-want-you-to-act-as/tms-coal-logistics/HOW-TO-RUN.md)
-
-Deployment guide:
-
-[DEPLOYMENT.md](C:/Users/divya/Documents/Codex/2026-04-19-i-want-you-to-act-as/tms-coal-logistics/DEPLOYMENT.md)
-
-Public hosting from your own PC:
-
-[PUBLIC-HOSTING.md](C:/Users/divya/Documents/Codex/2026-04-19-i-want-you-to-act-as/tms-coal-logistics/PUBLIC-HOSTING.md)
-
-## Core Business Logic
-
-- Freight is calculated as `weight_tons * rate_per_ton`.
-- Distance is fetched from the `routes` table using selected mine and factory.
-- Expenses are stored per trip and totalled automatically.
-- Profit is exposed through the `trip_financials` view as `freight - total_expense`.
-- Driver ranking is calculated from trips grouped by typed driver name.
-- Party ledger combines factory billing from trips, payments, and pending balance.
-- Abnormal diesel usage is flagged when mileage is below `2.5 km/l` or diesel exceeds route expected diesel by more than 20%.
-
-## API Overview
-
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-- `GET /api/users`, `POST /api/users` (admin only)
-- `GET /api/dashboard`
-- `GET /api/vehicles`, `POST /api/vehicles`
-- `GET /api/mines`, `POST /api/mines`
-- `GET /api/factories`, `POST /api/factories`
-- `GET /api/routes`, `POST /api/routes`, `GET /api/routes/distance?mineId=&factoryId=`
-- `GET /api/delivery-orders`, `POST /api/delivery-orders`, `GET /api/delivery-orders/:id`
-- `GET /api/gps/vehicles`, `PATCH /api/gps/vehicles/:id`
-- `GET /api/trips`, `POST /api/trips`, `GET /api/trips/:id`
-- `GET /api/payments`, `POST /api/payments`
-- `GET /api/drivers/history`
-- `GET /api/reports/trip-profit`
-- `GET /api/reports/truck-profit`
-- `GET /api/reports/driver-performance`
-- `GET /api/reports/diesel-usage`
