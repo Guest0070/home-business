@@ -45,7 +45,7 @@ paymentRoutes.get('/statement/:id', validate(idParam), handle(async (req) => {
   const to = isDate(req.query.to) ? req.query.to : today();
   const entries = (await query(
     `SELECT * FROM (
-      SELECT b.trip_date AS date, 'freight' AS kind, CONCAT_WS(' ', 'LR', b.lr_number, b.vehicle_no, CASE WHEN b.leg = 'return' THEN '(return load)' END) AS detail,
+      SELECT b.trip_date AS date, 'freight' AS kind, CONCAT_WS(' ', b.lr_number, b.vehicle_no, CASE WHEN b.leg = 'return' THEN '(return load)' END) AS detail,
         ROUND(b.tons, 3) || ' t at ' || b.rate_per_ton AS note, b.amount AS debit, 0::numeric AS credit, 1 AS o FROM billable_legs b WHERE b.factory_id = $1
       UNION ALL SELECT invoice_date, 'gst', 'GST on ' || invoice_no, NULL, total_amount - taxable_amount, 0, 2 FROM invoices WHERE factory_id = $1 AND status = 'issued' AND total_amount > taxable_amount
       UNION ALL SELECT payment_date, payment_type, CASE payment_type WHEN 'receipt' THEN 'Payment received' WHEN 'tds' THEN 'TDS deducted' ELSE 'Shortage deducted' END,

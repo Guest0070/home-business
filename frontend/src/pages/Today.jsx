@@ -1,0 +1,95 @@
+import { useMemo, useState } from 'react';
+import { date, fullDate, moneyShort, route, since, tons } from '../lib/format.js';
+import { go, useCan, useLoad } from '../lib/hooks.js';
+import { api } from '../lib/api.js';
+import { Button, Empty, Loaded, Page, Panel, Plate, Table, Tag, useFeedback } from '../ui.jsx';
+import { TripForm } from './Trips.jsx';
+
+const daysOut = (from, now) => Math.round((new Date(now) - new Date(from)) / 86400000);
+
+function Load({ truck, today }) {
+  const days = daysOut(truck.current_trip_date, today);
+  return (
+    <div className="load">
+      <div className="top"><Plate no={truck.vehicle_no} id={truck.id} market={truck.ownership === 'market'} />{truck.halted ? <Tag tone="red">Stopped</Tag> : days > 0 && <span className="quiet">day {days + 1}</span>}</div>
+      <p><a href={`#/trips/${truck.current_trip_id}`}>{route(truck.current_from, truck.current_to)}</a></p><p>{truck.current_driver}</p>
+    </div>
+  );
+}
+
+/** The day in a few lines, ready to send on WhatsApp. */
+function summary(b, company) {
+  const count = (f) => b.trucks.filter(f).length;
+  const stopped = b.trucks.filter((t) => t.halted);
+  return [
+    `*${company || 'Fleet'}: ${fullDate(b.date)}*`,
+    `On the road ${count((t) => t.current_trip_status === 'in_transit')}, loading ${count((t) => t.current_trip_status === 'loading')}, free ${count((t) => ['available', 'standby'].includes(t.status))}, workshop ${count((t) => t.status === 'repair')}`,
+    `Trips today ${b.today.trips_today} (${tons(b.today.tons_today)}), delivered ${b.today.delivered_today}`,
+    stopped.length && `Stopped: ${stopped.map((t) => `${t.vehicle_no} (${t.current_driver})`).join(', ')}`,
+    b.money && `To collect ${moneyShort(b.money.receivable)}, late ${moneyShort(b.money.overdue)}`,
+    ...b.alerts.filter((a) => a.severity === 'high' && a.kind !== 'halt').slice(0, 8).map((a) => `• ${a.vehicle_no ? `${a.vehicle_no}: ` : ''}${a.title}`)
+  ].filter(Boolean).join('\n');
+}
+
+export default function Today() {
+  const board = useLoad('/board', { every: 60000 });
+  const settings = useLoad('/settings');
+  const can = useCan();
+  const { attempt } = useFeedback();
+  const [adding, setAdding] = useState(false);
+  const [all, setAll] = useState(false);
+  const lanes = useMemo(() => {
+    const trucks = board.data?.trucks || [];
+    return {
+      road: trucks.filter((t) => t.current_trip_status === 'in_transit').sort((a, b) => Number(b.halted) - Number(a.halted) || String(a.current_trip_date).localeCompare(b.current_trip_date)),
+      loading: trucks.filter((t) => t.current_trip_status === 'loading'),
+      free: trucks.filter((t) => ['available', 'standby'].includes(t.status) && !t.current_trip_id).sort((a, b) => (b.idle_days ?? 999) - (a.idle_days ?? 999)),
+      shop: trucks.filter((t) => t.status === 'repair' && !t.current_trip_id)
+    };
+  }, [board.data]);
+  return (
+    <Page title="Today" note={board.data && fullDate(board.data.date)} actions={<>
+      {board.data && <a className="btn btn-plain" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(summary(board.data, settings.data?.company_name))}`}>Send summary on WhatsApp</a>}
+      {can('trips.write') && <Button kind="primary" onClick={() => setAdding(true)}>New trip</Button>}</>}>
+      <Loaded load={board}>{(b) => (
+        <div className="stack">
+          {b.trucks.length === 0 ? <Panel><Empty action={can('fleet.write') && <a className="btn btn-primary" href="#/trucks">Add trucks</a>}>Add your trucks first. You can type them in or load an Excel file. Then every truck shows up here, sorted by what it is doing.</Empty></Panel> : (
+            <div className="yard">
+              <section className="lane lane-road"><h2><b>{lanes.road.length}</b> on the road</h2><div className="loads">{lanes.road.map((t) => <Load key={t.id} truck={t} today={b.date} />)}</div></section>
+              <section className="lane"><h2><b>{lanes.loading.length}</b> loading</h2><div className="loads">{lanes.loading.map((t) => <Load key={t.id} truck={t} today={b.date} />)}</div></section>
+              <section className="lane lane-free"><h2><b>{lanes.free.length}</b> free</h2><div className="plates">{lanes.free.map((t) => (
+                <span key={t.id} className="idle"><Plate no={t.vehicle_no} id={t.id} market={t.ownership === 'market'} />
+                  {t.dispatch_compliance_status === 'blocked' ? <small className="text-red" title={t.dispatch_compliance_reason}>papers expired</small> : <small className={t.idle_days > (settings.data?.idle_days || 3) ? 'text-amber' : ''}>{t.idle_days === null ? 'no trips yet' : t.idle_days <= 0 ? 'since today' : `${t.idle_days} day${t.idle_days === 1 ? '' : 's'}`}</small>}</span>))}</div></section>
+              <section className="lane"><h2><b>{lanes.shop.length}</b> in workshop</h2><div className="plates">{lanes.shop.map((t) => <Plate key={t.id} no={t.vehicle_no} id={t.id} />)}</div></section>
+            </div>
+          )}
+          {b.money && (
+            <div className="figures">
+              <a href="#/reports"><span>Trip profit this month</span><strong>{moneyShort(b.money.month_profit)}</strong><small>{moneyShort(b.money.last_month_same_days)} by this day last month</small></a>
+              <a href="#/payments"><span>Parties owe you</span><strong>{moneyShort(b.money.receivable)}</strong><small className={Number(b.money.overdue) ? 'text-red' : ''}>{moneyShort(b.money.overdue)} is late</small></a>
+              <a href="#/invoices"><span>Delivered, not billed</span><strong>{moneyShort(b.money.unbilled)}</strong><small>Make the invoices</small></a>
+              <a href="#/hired"><span>You owe truck owners</span><strong>{moneyShort(b.money.hire_payable)}</strong></a>
+              {can('bank.view') && <a href="#/bank"><span>In the bank</span><strong>{moneyShort(b.money.bank_balance)}</strong></a>}
+            </div>
+          )}
+          <div className="cols cols-2">
+            <Panel title="Needs attention" flush note={b.alerts.length ? `${b.alerts.length} open` : undefined}>
+              {b.alerts.length === 0 ? <Empty>Nothing is waiting on you.</Empty> : <ul className="alerts">{b.alerts.slice(0, all ? undefined : 9).map((a) => <li key={`${a.kind}${a.id}`}><a href={a.link} className={a.severity}>{a.vehicle_no && <Plate small no={a.vehicle_no} />}<div>{a.title}{a.since ? `, ${since(a.since)}` : ''}<small>{/^\d{4}-/.test(a.detail) ? date(a.detail) : a.detail}</small></div></a></li>)}</ul>}
+              {b.alerts.length > 9 && <div className="more"><Button onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${b.alerts.length}`}</Button></div>}
+            </Panel>
+            <div className="stack">
+              {b.planned.length > 0 && <Panel title="Planned" flush><Table rows={b.planned} onRow={(t) => go(`/trips/${t.id}`)} columns={[{ key: 'v', label: 'Truck', render: (t) => <Plate small no={t.vehicle_no} /> }, { key: 'r', label: 'Route', render: (t) => <>{route(t.mine_name, t.factory_name)}<small>{t.driver_name}</small></> }, { key: 'd', label: 'Date', render: (t) => date(t.trip_date) }]} /></Panel>}
+              <Panel title="Unloading slips to collect" note="Without the slip the party can hold back payment." flush>
+                <Table rows={b.papersPending} max={8} empty="All slips are in." onRow={(t) => go(`/trips/${t.id}`)} columns={[
+                  { key: 'v', label: 'Truck', main: true, render: (t) => <><Plate small no={t.vehicle_no} /> <span className="quiet">{t.driver_name}</span></> }, { key: 'p', label: 'Party', render: (t) => <>{t.factory_name || '–'}<small>{t.lr_number}</small></> }, { key: 'd', label: 'Delivered', render: (t) => date(t.delivered_on || t.trip_date) },
+                  can('trips.write') && { key: 'x', label: '', action: true, render: (t) => <Button onClick={async () => { if (await attempt(() => api.patch(`/trips/${t.id}/papers`, { pod_received: true }), `Slip received for ${t.vehicle_no}`)) board.reload(); }}>Got it</Button> }
+                ]} />
+              </Panel>
+            </div>
+          </div>
+        </div>
+      )}</Loaded>
+      {adding && <TripForm onClose={() => setAdding(false)} onSaved={(t) => { setAdding(false); go(`/trips/${t.id}`); }} />}
+    </Page>
+  );
+}

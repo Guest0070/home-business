@@ -191,6 +191,7 @@ SELECT v.*, dd.next_due AS next_dispatch_doc_due,
   cur.id AS current_trip_id, cur.lr_number AS current_lr, cur.status AS current_trip_status, cur.driver_name AS current_driver,
   cur.trip_date AS current_trip_date, cur.mine_name AS current_from, cur.factory_name AS current_to,
   las.last_trip_date, CURRENT_DATE - las.last_trip_date AS idle_days,
+  (SELECT t.driver_id FROM trips t WHERE t.vehicle_id = v.id AND t.status <> 'cancelled' ORDER BY t.trip_date DESC, t.created_at DESC LIMIT 1) AS last_driver_id,
   COALESCE(ch.n, 0)::INT AS pending_challans, COALESCE(ch.amt, 0) AS pending_challan_amount
 FROM vehicles v
 LEFT JOIN (SELECT vehicle_id, MIN(due_date) AS next_due FROM (

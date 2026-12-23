@@ -1,87 +1,99 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
-import { api, getToken } from './api/client.js';
-import Layout from './components/Layout.jsx';
-import { defaultTheme, themes } from './theme.js';
-import { navItems } from './components/Layout.jsx';
-import Login from './pages/Login.jsx';
+import {
+  BarChart3, Banknote, ClipboardList, FileCheck2, Handshake, IdCard, Landmark, LayoutGrid, Menu, Plus, ReceiptIndianRupee, Route, Search, Settings, ShieldAlert, Table2, Truck, Wrench, X
+} from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { api, getToken, setToken, whenSignedOut } from './lib/api.js';
+import { go, Session, useLoad, useRoute } from './lib/hooks.js';
+import Find from './Find.jsx';
+import { FeedbackProvider } from './ui.jsx';
+import { ChangePassword, SignIn } from './pages/SignIn.jsx';
 
+const page = (load, name) => lazy(() => load().then((m) => ({ default: m[name] })));
+const fleet = () => import('./pages/Fleet.jsx');
+const money = () => import('./pages/Money.jsx');
 const pages = {
-  dashboard: lazy(() => import('./pages/Dashboard.jsx')),
-  workspace: lazy(() => import('./pages/Workspace.jsx')),
-  'delivery-orders': lazy(() => import('./pages/DeliveryOrders.jsx')),
-  'do-tracker': lazy(() => import('./pages/DeliveryOrders.jsx')),
-  'do-entry': lazy(() => import('./pages/DeliveryOrders.jsx')),
-  'do-import': lazy(() => import('./pages/DeliveryOrders.jsx')),
-  banking: lazy(() => import('./pages/Banking.jsx')),
-  'bank-accounts': lazy(() => import('./pages/Banking.jsx')),
-  'bank-entries': lazy(() => import('./pages/Banking.jsx')),
-  'bank-statements': lazy(() => import('./pages/Banking.jsx')),
-  'bank-loans': lazy(() => import('./pages/Banking.jsx')),
-  compliance: lazy(() => import('./pages/Compliance.jsx')),
-  'compliance-overview': lazy(() => import('./pages/Compliance.jsx')),
-  'compliance-insurance': lazy(() => import('./pages/Compliance.jsx')),
-  'compliance-road-tax': lazy(() => import('./pages/Compliance.jsx')),
-  'compliance-fitness': lazy(() => import('./pages/Compliance.jsx')),
-  'compliance-permit': lazy(() => import('./pages/Compliance.jsx')),
-  'compliance-pollution': lazy(() => import('./pages/Compliance.jsx')),
-  'compliance-mining': lazy(() => import('./pages/Compliance.jsx')),
-  gps: lazy(() => import('./pages/GpsTracking.jsx')),
-  trips: lazy(() => import('./pages/Trips.jsx')),
-  drivers: lazy(() => import('./pages/Drivers.jsx')),
-  vehicles: lazy(() => import('./pages/Vehicles.jsx')),
-  routes: lazy(() => import('./pages/Routes.jsx')),
-  payments: lazy(() => import('./pages/Payments.jsx')),
-  reports: lazy(() => import('./pages/Reports.jsx')),
-  users: lazy(() => import('./pages/Users.jsx'))
+  '': lazy(() => import('./pages/Today.jsx')), trips: lazy(() => import('./pages/Trips.jsx')), orders: lazy(() => import('./pages/Orders.jsx')),
+  trucks: page(fleet, 'Trucks'), papers: page(fleet, 'Papers'), challans: page(fleet, 'Challans'), workshop: page(fleet, 'Workshop'), drivers: lazy(() => import('./pages/Drivers.jsx')),
+  invoices: page(money, 'Invoices'), payments: page(money, 'Payments'), hired: page(money, 'Hired'), bank: lazy(() => import('./pages/Bank.jsx')),
+  reports: lazy(() => import('./pages/Reports.jsx')), sheet: lazy(() => import('./pages/Sheet.jsx')), settings: lazy(() => import('./pages/Settings.jsx'))
 };
+const TripForm = page(() => import('./pages/Trips.jsx'), 'TripForm');
+const DriverApp = lazy(() => import('./driver/DriverApp.jsx'));
 
-function PageFallback({ label }) {
+const menu = [
+  ['Every day', [['', 'Today', LayoutGrid, 'ops.view'], ['trips', 'Trips', Route, 'ops.view'], ['orders', 'Delivery orders', ClipboardList, 'ops.view']]],
+  ['Fleet', [['trucks', 'Trucks', Truck, 'ops.view'], ['drivers', 'Drivers', IdCard, 'ops.view'], ['papers', 'Papers', FileCheck2, 'ops.view'], ['challans', 'Challans', ShieldAlert, 'ops.view'], ['workshop', 'Workshop', Wrench, 'ops.view']]],
+  ['Money', [['invoices', 'Invoices', ReceiptIndianRupee, 'money.view'], ['payments', 'Payments', Banknote, 'money.view'], ['hired', 'Hired trucks', Handshake, 'money.view'], ['bank', 'Bank and loans', Landmark, 'bank.view'], ['reports', 'Reports', BarChart3, 'reports.view']]],
+  ['Tools', [['sheet', 'Spreadsheet', Table2, 'ops.view'], ['settings', 'Settings', Settings, 'ops.view']]]
+];
+
+function Office({ user, signOut }) {
+  const { parts } = useRoute();
+  const [open, setOpen] = useState(false);
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'light');
+  const [finding, setFinding] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const alerts = useLoad('/board/alerts', { every: 120000 });
+  const settings = useLoad('/settings');
+  const current = pages[parts[0] || ''] ? parts[0] || '' : '';
+  const Screen = pages[current];
+  const urgent = alerts.data?.filter((a) => a.severity === 'high').length || 0;
+  useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [parts.join('/')]);
+  useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('tms_theme', theme); } catch { /* private window */ } }, [theme]);
+  useEffect(() => {
+    const key = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!document.querySelector('dialog[open]')) setFinding(true); } };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  const screens = menu.flatMap(([, items]) => items).filter(([, , , permission]) => user.permissions.includes(permission));
+  const mayAdd = user.permissions.includes('trips.write');
   return (
-    <div className="glass glass-card p-6">
-      <div className="text-sm font-semibold text-slate-600">Loading {label}...</div>
+    <div className="app">
+      <div className="topbar no-print"><span>{settings.data?.company_name || 'Coal TMS'}</span><button type="button" className="icon-btn" aria-label="Open menu" onClick={() => setOpen(true)}><Menu /></button></div>
+      <aside className={`side no-print${open ? ' open' : ''}`}>
+        <button type="button" className="icon-btn side-close" aria-label="Close menu" onClick={() => setOpen(false)}><X /></button>
+        <div className="brand">{settings.data?.company_name || 'Coal TMS'}<small>{user.name}, {user.role_label.toLowerCase()}</small></div>
+        <button type="button" className="find-open" onClick={() => { setOpen(false); setFinding(true); }}><Search size={17} aria-hidden />Find anything<kbd>Ctrl K</kbd></button>
+        <nav aria-label="Main">
+          {menu.map(([group, items]) => {
+            const allowed = items.filter(([, , , permission]) => user.permissions.includes(permission));
+            return allowed.length ? <div key={group}><h2>{group}</h2>{allowed.map(([key, label, Icon]) => <a key={key} href={`#/${key}`} aria-current={current === key ? 'page' : undefined}><Icon size={18} aria-hidden />{label}{key === '' && urgent > 0 && <em title={`${urgent} urgent`}>{urgent}</em>}</a>)}</div> : null;
+          })}
+        </nav>
+        <div className="side-foot"><button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? 'Light' : 'Dark'} screen</button><br /><button type="button" onClick={signOut}>Sign out</button></div>
+      </aside>
+      <main className="main"><Suspense fallback={<div className="skeleton"><i /><i /><i /></div>}><Screen key={current} parts={parts.slice(1)} /></Suspense></main>
+      <nav className="dock no-print" aria-label="Quick">
+        <a href="#/" aria-current={current === '' ? 'page' : undefined}><LayoutGrid size={21} aria-hidden />Today</a>
+        <a href="#/trips" aria-current={current === 'trips' ? 'page' : undefined}><Route size={21} aria-hidden />Trips</a>
+        {mayAdd ? <button type="button" className="add" onClick={() => setAdding(true)}><Plus size={21} aria-hidden />New trip</button> : <a href="#/trucks" aria-current={current === 'trucks' ? 'page' : undefined}><Truck size={21} aria-hidden />Trucks</a>}
+        <button type="button" onClick={() => setFinding(true)}><Search size={21} aria-hidden />Find</button>
+        <button type="button" onClick={() => setOpen(true)}><Menu size={21} aria-hidden />Menu</button>
+      </nav>
+      {finding && <Find screens={screens} onNewTrip={mayAdd ? () => setAdding(true) : null} onClose={() => setFinding(false)} />}
+      {adding && <Suspense fallback={null}><TripForm onClose={() => setAdding(false)} onSaved={(t) => { setAdding(false); go(`/trips/${t.id}`); }} /></Suspense>}
     </div>
   );
 }
 
 export default function App() {
   const [user, setUser] = useState(null);
-  const [page, setPage] = useState('dashboard');
-  const [loading, setLoading] = useState(Boolean(getToken()));
-  const [theme, setTheme] = useState(localStorage.getItem('tms_theme') || defaultTheme);
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('tms_theme', theme);
-  }, [theme]);
-
+  const [checking, setChecking] = useState(Boolean(getToken()));
+  const [message, setMessage] = useState('');
+  const accept = useCallback((result) => { if (result.token) setToken(result.token); setUser(result.user); setMessage(''); }, []);
+  const signOut = useCallback(() => { setToken(null); setUser(null); go('/'); }, []);
+  useEffect(() => whenSignedOut((why) => { setToken(null); setUser(null); setMessage(why); }), []);
   useEffect(() => {
     if (!getToken()) return;
-    api('/auth/me')
-      .then((result) => setUser(result.user))
-      .catch(() => localStorage.removeItem('tms_token'))
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (loading) return <div className="p-6 text-slate-600">Loading...</div>;
-  if (!user) return <Login onLogin={setUser} />;
-
-  const Page = pages[page] || pages.dashboard;
-  const currentNav = navItems.find((item) => item.key === page);
-  const pageLabel = currentNav?.label || 'Dashboard';
-
+    api.get('/auth/me').then(accept).catch((error) => { if (error.status !== 401) setMessage(error.message); }).finally(() => setChecking(false));
+  }, [accept]);
+  const session = useMemo(() => ({ user, signOut, accept }), [user, signOut, accept]);
+  if (checking) return <div className="gate" />;
+  if (!user) return <SignIn onDone={accept} message={message} />;
+  if (user.must_change_password) return <ChangePassword onDone={accept} onCancel={signOut} forced />;
   return (
-    <Layout
-      page={page}
-      setPage={setPage}
-      user={user}
-      onLogout={() => setUser(null)}
-      theme={theme}
-      setTheme={setTheme}
-      themes={themes}
-    >
-      <Suspense fallback={<PageFallback label={pageLabel} />}>
-        <Page user={user} page={page} setPage={setPage} />
-      </Suspense>
-    </Layout>
+    <Session.Provider value={session}>
+      <FeedbackProvider>{user.role === 'driver' ? <Suspense fallback={null}><DriverApp /></Suspense> : <Office user={user} signOut={signOut} />}</FeedbackProvider>
+    </Session.Provider>
   );
 }

@@ -38,6 +38,25 @@ boardRoutes.get('/', handle(async (req) => {
 }));
 boardRoutes.get('/alerts', handle((req) => loadAlerts(req.user)));
 
+/** One box that finds trucks, drivers, trips, orders, parties, invoices and challans. */
+boardRoutes.get('/find', handle(async (req) => {
+  const q = String(req.query.q || '').trim().slice(0, 60);
+  if (q.length < 2) return [];
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+  const tight = `%${q.replace(/[^a-z0-9]/gi, '') || '~'}%`;
+  const part = (kind, sql, args = [like]) => query(sql, args).then((r) => r.rows.map((row) => ({ kind, ...row })));
+  const found = await Promise.all([
+    part('truck', "SELECT id, vehicle_no AS title, COALESCE(owner_name, '') AS detail, status::text AS status FROM vehicles WHERE is_active AND (vehicle_no ILIKE $2 OR owner_name ILIKE $1) ORDER BY vehicle_no LIMIT 6", [like, tight]),
+    part('driver', "SELECT id, name AS title, COALESCE(phone, '') AS detail, status::text AS status FROM drivers WHERE is_active AND (name ILIKE $1 OR phone ILIKE $1 OR license_no ILIKE $1) ORDER BY name LIMIT 5"),
+    part('trip', "SELECT id, lr_number AS title, CONCAT_WS(', ', vehicle_no, driver_name, factory_name) AS detail, status::text AS status, trip_date AS date FROM trip_financials WHERE lr_number ILIKE $1 OR vehicle_no ILIKE $2 OR driver_name ILIKE $1 ORDER BY trip_date DESC, created_at DESC LIMIT 6", [like, tight]),
+    part('order', "SELECT id, do_number AS title, CONCAT_WS(' to ', mine_name, factory_name) AS detail, tracking_status AS status FROM delivery_order_progress WHERE do_number ILIKE $1 OR factory_name ILIKE $1 ORDER BY issue_date DESC LIMIT 4"),
+    part('challan', "SELECT c.id, c.challan_no AS title, v.vehicle_no AS detail, c.status FROM traffic_challans c JOIN vehicles v ON v.id = c.vehicle_id WHERE c.challan_no ILIKE $1 ORDER BY c.offence_date DESC LIMIT 4"),
+    can(req.user, 'money.view') ? part('party', "SELECT id, name AS title, COALESCE(gstin, phone, '') AS detail FROM factories WHERE is_active AND (name ILIKE $1 OR gstin ILIKE $1) ORDER BY name LIMIT 5") : [],
+    can(req.user, 'money.view') ? part('invoice', "SELECT id, invoice_no AS title, factory_name AS detail, payment_status AS status, invoice_date AS date FROM invoice_status WHERE invoice_no ILIKE $1 OR factory_name ILIKE $1 ORDER BY invoice_date DESC, seq DESC LIMIT 5") : []
+  ]);
+  return found.flat();
+}));
+
 // ---------------------------------------------------------------- reports
 export const reportRoutes = Router();
 const range = z.object({ body: z.any(), params: z.any(), query: z.object({ from: f.optDate(), to: f.optDate() }).passthrough() });

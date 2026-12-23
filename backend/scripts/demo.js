@@ -87,7 +87,7 @@ try {
         const saved = await saveTrip(c, {
           trip_date: day(-back), vehicle_id: truck.id, driver_id: drivers[i].id, mine_id: mine.id, factory_id: party.id, delivery_order_id: o?.id, weight_tons: weight, rate_per_ton: rate,
           status: back === 0 ? pick(['planned', 'loading', 'in_transit']) : back <= 2 ? pick(['in_transit', 'in_transit', 'delivered']) : 'delivered',
-          ...(back > 2 || rnd() < 0.5 ? { received_tons: Number((weight - (rnd() < 0.3 ? between(0.05, 0.6, 2) : 0)).toFixed(2)) } : {}),
+          ...(back > 2 ? { received_tons: Number((weight - (rnd() < 0.3 ? between(0.05, 0.6, 2) : 0)).toFixed(2)) } : {}),
           ...(rnd() < 0.15 && !market ? { return_party_id: pick(parties).id, return_from_name: party.name, return_to_name: 'Raipur', return_weight_tons: between(15, 25, 1), return_rate_per_ton: between(300, 520) } : {}),
           expense: market ? { hire_charges: Math.round(weight * rate * 0.9) } : { diesel_litres: litres, diesel_cost: Math.round(litres * 94.2), toll: Math.round(km * 2.1), driver_allowance: 600, other_expenses: pick([0, 0, 150, 300]) }
         }, owner.id).catch((error) => { if (error.statusCode === 409) return null; throw error; });

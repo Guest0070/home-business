@@ -443,6 +443,20 @@ test('money adds up the same way everywhere', async () => {
   }
 });
 
+test('one search finds everything a role may see', async () => {
+  const kinds = async (who, q) => new Set(ok(await who.get(`/board/find?q=${encodeURIComponent(q)}`)).map((r) => r.kind));
+  assert.ok((await kinds(owner, 'cg04 ab-1234')).has('truck'));
+  assert.deepEqual([...(await kinds(owner, 'Shakti'))].sort(), ['invoice', 'order', 'party']);
+  assert.deepEqual([...(await kinds(users.dispatcher, 'Shakti'))], ['order']);
+  assert.equal(ok(await owner.get('/board/find?q=%25%25')).length, 0, 'wildcards are plain text');
+});
+
+test('the timeline covers trips and workshop days', async () => {
+  const t = ok(await owner.get('/vehicles/timeline?days=14'));
+  assert.equal(t.from, day(-13));
+  assert.ok(t.trips.length > 3 && t.trips.every((x) => x.end_date >= x.start_date) && t.jobs.length > 0);
+});
+
 test('hostile text stays text', async () => {
   ok(await owner.post('/mines', { name: "=cmd|'/c calc'!A1" }), 201);
   await trip({ trip_date: day(-1), notes: '=HYPERLINK("http://x")' });

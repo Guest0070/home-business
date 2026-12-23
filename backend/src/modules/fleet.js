@@ -59,6 +59,20 @@ vehicleRoutes.get('/template', allow('fleet.write'), handle(async (_q, res) => s
 vehicleRoutes.get('/export', handle(async (_q, res) => sendWorkbook(res, await buildVehicleExportWorkbook(), 'trucks.xlsx')));
 vehicleRoutes.post('/import/preview', allow('fleet.write'), excel, handle((req) => previewVehicleWorkbook(req.file.buffer)));
 vehicleRoutes.post('/import', allow('fleet.write'), excel, handle((req) => importVehiclesFromWorkbook(req.file.buffer)));
+/** What every truck did, day by day: trips, workshop, and the gaps between. */
+vehicleRoutes.get('/timeline', handle(async (req) => {
+  const days = Math.min(62, Math.max(7, Number.parseInt(req.query.days, 10) || 21));
+  const from = (await query('SELECT CURRENT_DATE - $1::int AS d', [days - 1])).rows[0].d;
+  const [vehicles, trips, jobs] = await Promise.all([
+    query('SELECT id, vehicle_no, ownership, status FROM vehicles WHERE is_active ORDER BY vehicle_no'),
+    query(`SELECT * FROM (SELECT t.id, t.vehicle_id, t.lr_number, t.status, t.trip_date AS start_date, t.driver_name, m.name AS mine_name, f.name AS factory_name,
+        GREATEST(t.trip_date, CASE WHEN t.status IN ('loading', 'in_transit') THEN CURRENT_DATE ELSE COALESCE(t.delivered_at::date, t.trip_date) END) AS end_date
+      FROM trips t LEFT JOIN mines m ON m.id = t.mine_id LEFT JOIN factories f ON f.id = t.factory_id WHERE t.status NOT IN ('cancelled', 'planned')) x
+      WHERE end_date >= $1 AND start_date <= CURRENT_DATE ORDER BY start_date`, [from]),
+    query('SELECT id, vehicle_id, description, opened_on AS start_date, COALESCE(closed_on, CURRENT_DATE) AS end_date FROM maintenance_jobs WHERE off_road AND COALESCE(closed_on, CURRENT_DATE) >= $1 AND opened_on <= CURRENT_DATE', [from])
+  ]);
+  return { from, to: today(), days, vehicles: vehicles.rows, trips: trips.rows, jobs: jobs.rows };
+}));
 vehicleRoutes.get('/:id', validate(idParam), handle(async (req) => {
   const vehicle = (await query('SELECT * FROM vehicle_overview WHERE id = $1', [req.params.id])).rows[0];
   if (!vehicle) throw new ApiError(404, 'Truck not found');
