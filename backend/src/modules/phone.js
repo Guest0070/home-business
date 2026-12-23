@@ -13,7 +13,7 @@ router.get('/', handle(async (req) => {
   if (can(req.user, 'driver.self')) {
     if (!req.user.driver_id) return [];
     const trips = await query("SELECT id, vehicle_no, mine_name, factory_name FROM trip_financials WHERE driver_id = $1 AND status IN ('planned', 'loading') ORDER BY trip_date LIMIT 5", [req.user.driver_id]);
-    return trips.rows.map((t) => ({ id: `trip-${t.id}`, title: 'नई ट्रिप / New trip', body: `${t.vehicle_no}: ${[t.mine_name, t.factory_name].filter(Boolean).join(' - ')}`, link: '/' }));
+    return trips.rows.map((t) => ({ id: `trip-${t.id}`, title: 'नई ट्रिप / New trip', body: [t.vehicle_no, [t.mine_name, t.factory_name].filter(Boolean).join(' - ')].filter(Boolean).join(': '), link: '/' }));
   }
   if (!can(req.user, 'ops.view')) return [];
   return (await loadAlerts(req.user)).filter((a) => a.severity === 'high').slice(0, 30)

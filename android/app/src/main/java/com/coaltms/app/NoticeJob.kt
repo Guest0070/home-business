@@ -56,7 +56,7 @@ class NoticeJob : JobService() {
         @Synchronized
         fun check(context: Context, quiet: Boolean) {
             val store = Store(context)
-            if (!quiet && store.pending > 0 && !store.reminded) {
+            if (!quiet && !MainActivity.visible && store.pending > 0 && !store.reminded) {
                 show(context, WAITING, context.getString(R.string.pending_title), context.getString(R.string.pending_help), "/")
                 store.reminded = true
             }
@@ -82,6 +82,8 @@ class NoticeJob : JobService() {
             if (fresh.size > 4) show(context, MANY, context.getString(R.string.many_notices, fresh.size), fresh.joinToString("\n") { it.getString("title") }, "/")
             else for (n in fresh) show(context, 100 + (n.getString("id").hashCode() and 0xFFFFFF), n.getString("title"), n.optString("body"), n.optString("link", "/"))
         }
+
+        fun clearWaiting(context: Context) = NotificationManagerCompat.from(context).cancel(WAITING)
 
         private fun show(context: Context, id: Int, title: String, body: String, link: String) {
             if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return

@@ -125,6 +125,7 @@ try {
     fresh = await api('/trips', owner, { trip_date: old.trip_date, vehicle_id: vehicle.id, driver_id: driver.driver_id, weight_tons: 30, status: 'planned' });
     shell(`cmd jobscheduler run -f ${app} 1`);
     await until('the notification', () => /New trip/.test(shell('dumpsys notification --noredact')));
+    assert.ok(!/Updates are waiting/.test(shell('dumpsys notification --noredact')), 'nothing is waiting any more');
     shell('cmd statusbar expand-notifications'); await wait(1500); picture('4-notification');
   });
   await step('does not repeat the same notification', async () => {
@@ -135,9 +136,7 @@ try {
   await step('camera button opens the camera', async () => {
     await relaunch(); await openPage(); await page.click('button:has-text("I have reached the mine")');
     await page.waitForSelector('text=Send photo of the slip'); await wait(3500);
-    const box = await page.locator('label:has-text("Send photo of the slip")').boundingBox();
-    await page.locator('label:has-text("Send photo of the slip")').tap();
-    assert.ok(box);
+    await page.locator('label:has-text("Send photo of the slip")').click();
     await until('another app in front', () => !shell('dumpsys activity activities').match(/(top|m)ResumedActivity.*\n?/)[0].includes(app)); picture('5-camera');
     shell('input keyevent KEYCODE_BACK'); await wait(1500);
     if (!shell('dumpsys activity activities').match(/(top|m)ResumedActivity.*\n?/)[0].includes(app)) shell('input keyevent KEYCODE_BACK');

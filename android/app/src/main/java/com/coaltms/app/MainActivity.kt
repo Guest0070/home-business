@@ -100,6 +100,8 @@ class MainActivity : Activity() {
         if (::web.isInitialized && intent.hasExtra(LINK)) load(target(intent))
     }
     override fun onSaveInstanceState(state: Bundle) { super.onSaveInstanceState(state); if (::web.isInitialized) web.saveState(state) }
+    override fun onStart() { super.onStart(); visible = true }
+    override fun onStop() { visible = false; super.onStop() }
     override fun onPause() { super.onPause(); if (::web.isInitialized) web.onPause() }
     override fun onResume() { super.onResume(); if (::web.isInitialized) web.onResume() }
     override fun onDestroy() { if (::web.isInitialized) web.destroy(); super.onDestroy() }
@@ -174,7 +176,12 @@ class MainActivity : Activity() {
                 askToNotify()
                 thread { try { NoticeJob.check(applicationContext, quiet = true) } catch (_: Exception) { /* the next check will do */ } }
             }
-            "pending" -> { store.pending = message.optInt("count"); store.reminded = false }
+            "pending" -> {
+                val count = message.optInt("count")
+                if (count > store.pending) store.reminded = false
+                store.pending = count
+                if (count == 0) NoticeJob.clearWaiting(this)
+            }
             "file" -> thread { save(message.optString("name"), message.optString("mime"), message.optString("data")) }
             "print" -> print(message.optString("name").ifBlank { getString(R.string.app_name) })
         }
@@ -263,6 +270,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val LINK = "link"
+        @Volatile var visible = false
+            private set
         private const val PICK = 7
         private const val OLDEST_WEBVIEW = 107
     }
