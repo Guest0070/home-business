@@ -286,7 +286,7 @@ export const presets = () => {
   const [y, m] = t.split('-').map(Number);
   const iso = (year, month, d) => { const x = new Date(Date.UTC(year, month - 1, d)); return x.toISOString().slice(0, 10); };
   const fy = m >= 4 ? y : y - 1;
-  return { 'This month': [iso(y, m, 1), t], 'Last month': [iso(y, m - 1, 1), iso(y, m, 0)], 'Last 3 months': [iso(y, m - 2, 1), t], 'This financial year': [iso(fy, 4, 1), t] };
+  return { 'This month': [iso(y, m, 1), t], 'Last month': [iso(y, m - 1, 1), iso(y, m, 0)], 'Last 3 months': [iso(y, m - 2, 1), t], 'Last 12 months': [iso(y - 1, m, Number(t.slice(8)) + 1), t], 'This financial year': [iso(fy, 4, 1), t] };
 };
 export function DateRange({ from, to, onChange }) {
   const options = presets();

@@ -12,6 +12,7 @@ Runs a coal transport business from one place: trucks, drivers, trips, delivery 
 | Drivers | Trips, leave, salary, and the cash each driver is holding |
 | Money | GST invoices, part payments, TDS, account statements, hired truck owners, bank accounts, statement import, loans and EMIs |
 | Reports | Profit by truck, driver, route and party, and CSV files for Tally or Zoho |
+| Statistics | Changes against the period before, month-by-month charts, days each truck was out, extra diesel, how fast parties pay, time lost on the way |
 | Spreadsheet | Edit many rows like Excel, with undo and history |
 | Driver phone | Drivers sign in with their phone number and see only their own trips, in Hindi or English |
 

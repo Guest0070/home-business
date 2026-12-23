@@ -41,8 +41,8 @@ try {
     const drivers = [];
     for (const [i, name] of names.entries()) {
       const d = await insertRow(c, 'drivers', { name, phone: `90000${String(300 + i).padStart(5, '0')}`, license_no: `CG04 2015${String(1000 + i)}`, license_expiry: day(i === 4 ? 12 : between(100, 1500)), salary: between(16, 22) * 1000, per_trip_allowance: 600 });
-      await c.query('UPDATE drivers SET created_at = NOW() - INTERVAL \'200 days\' WHERE id = $1', [d.id]);
-      await recordDriverStatus(c, { driverId: d.id, status: 'available', startDate: day(-200) });
+      await c.query('UPDATE drivers SET created_at = NOW() - INTERVAL \'460 days\' WHERE id = $1', [d.id]);
+      await recordDriverStatus(c, { driverId: d.id, status: 'available', startDate: day(-460) });
       drivers.push(d);
     }
     const trucks = [];
@@ -72,29 +72,33 @@ try {
     const bank = await insertRow(c, 'bank_accounts', { account_name: 'Current account', bank_name: 'Demo Bank', account_number_last4: '4417', opening_balance: 1850000 });
 
     const tripIds = [];
-    for (let back = 75; back >= 0; back -= 1) {
+    // Thirteen months of work: slower in the rains, busier since October, diesel and rates creeping up.
+    const season = [0.95, 0.95, 1, 0.95, 0.9, 0.75, 0.55, 0.5, 0.65, 0.9, 1, 1];
+    for (let back = 400; back >= 0; back -= 1) {
+      const pace = back > 80 ? season[Number(day(-back).slice(5, 7)) - 1] * 0.92 : 1;
+      const drift = 1 - back * 0.00018;
       const order = orders.filter((o) => o.issue_date <= day(-back));
       for (const [i, truck] of trucks.entries()) {
-        if ((i + back) % 4 !== 0 || rnd() < 0.18 || (back < 4 && [3, 9, 18, 21].includes(i))) continue;
+        if ((i + back) % 4 !== 0 || rnd() > 0.82 * pace * (i % 7 === 5 ? 0.6 : 1) || (back < 4 && [3, 9, 18, 21].includes(i))) continue;
         const o = order.length && rnd() < 0.55 ? pick(order) : null;
         const weight = between(27, 34.5, 2);
         const market = truck.ownership === 'market';
         const party = o ? parties.find((p) => p.id === o.factory_id) : pick(parties);
         const mine = o ? mines.find((m) => m.id === o.mine_id) : pick(mines);
         const km = Number((await c.query('SELECT distance_km FROM routes WHERE mine_id = $1 AND factory_id = $2', [mine.id, party.id])).rows[0].distance_km);
-        const litres = Math.round(km / between(2.9, 3.9, 2) * (rnd() < 0.05 ? 1.5 : 1));
-        const rate = Math.round(420 + km * 3.4);
+        const litres = Math.round(km / (between(2.9, 3.9, 2) * (i === 6 ? 0.82 : 1)) * (rnd() < 0.05 ? 1.5 : 1));
+        const rate = Math.round((420 + km * 3.4) * drift);
         const saved = await saveTrip(c, {
           trip_date: day(-back), vehicle_id: truck.id, driver_id: drivers[i].id, mine_id: mine.id, factory_id: party.id, delivery_order_id: o?.id, weight_tons: weight, rate_per_ton: rate,
           status: back === 0 ? pick(['planned', 'loading', 'in_transit']) : back <= 2 ? pick(['in_transit', 'in_transit', 'delivered']) : 'delivered',
           ...(back > 2 ? { received_tons: Number((weight - (rnd() < 0.3 ? between(0.05, 0.6, 2) : 0)).toFixed(2)) } : {}),
           ...(rnd() < 0.15 && !market ? { return_party_id: pick(parties).id, return_from_name: party.name, return_to_name: 'Raipur', return_weight_tons: between(15, 25, 1), return_rate_per_ton: between(300, 520) } : {}),
-          expense: market ? { hire_charges: Math.round(weight * rate * 0.9) } : { diesel_litres: litres, diesel_cost: Math.round(litres * 94.2), toll: Math.round(km * 2.1), driver_allowance: 600, other_expenses: pick([0, 0, 150, 300]) }
+          expense: market ? { hire_charges: Math.round(weight * rate * 0.9) } : { diesel_litres: litres, diesel_cost: Math.round(litres * 94.2 * drift), toll: Math.round(km * 2.1), driver_allowance: 600, other_expenses: pick([0, 0, 150, 300]) }
         }, owner.id).catch((error) => { if (error.statusCode === 409) return null; throw error; });
         if (!saved) continue;
         const t = saved.trip;
         if (t.status === 'delivered') {
-          await c.query("UPDATE trips SET delivered_at = LEAST((trip_date + 1)::timestamp + INTERVAL '11 hours', NOW()), pod_received = $2 WHERE id = $1", [t.id, back > 6 || rnd() < 0.4]);
+          await c.query("UPDATE trips SET loaded_at = trip_date::timestamp + INTERVAL '9 hours', delivered_at = LEAST(trip_date::timestamp + INTERVAL '9 hours' + $3 * INTERVAL '1 hour', NOW()), pod_received = $2 WHERE id = $1", [t.id, back > 6 || rnd() < 0.4, between(km / 16, km / 9 + 8, 1)]);
           if (back > 30) await moveTrip(c, t.id, { status: 'closed' });
         }
         tripIds.push({ ...t, back, market });
@@ -102,16 +106,15 @@ try {
       }
     }
     await c.query("UPDATE trips SET loaded_at = trip_date::timestamp + INTERVAL '9 hours' WHERE status = 'in_transit'");
-    for (const from of [75, 45, 20]) {
+    for (const [from, until] of [...Array.from({ length: 12 }, (_, i) => [400 - i * 30, 371 - i * 30]), [40, 20], [19, 8]]) {
       for (const p of parties) {
-        const until = from - (from === 20 ? 12 : 25);
         const legs = (await c.query('SELECT b.trip_id, b.leg FROM billable_legs b WHERE b.factory_id = $1 AND b.trip_date BETWEEN $2 AND $3 AND b.status <> \'in_transit\' AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.trip_id = b.trip_id AND l.leg = b.leg)', [p.id, day(-from), day(-until)])).rows;
         if (legs.length) await createInvoice(c, { factory_id: p.id, invoice_date: day(-until + 1), legs }, owner.id);
       }
     }
     for (const inv of (await c.query('SELECT * FROM invoices ORDER BY invoice_date, seq')).rows) {
       const paidOn = day(Math.round((new Date(inv.invoice_date) - new Date(today())) / 86400000) + between(10, 40));
-      if (paidOn > today() || rnd() < 0.2) continue;
+      if (paidOn > today() || rnd() < (inv.invoice_date < day(-120) ? 0.03 : 0.2)) continue;
       const tds = Math.round(Number(inv.total_amount) * 0.02);
       await recordReceipt(c, { factory_id: inv.factory_id, payment_date: paidOn, amount: Number(inv.total_amount) - tds, tds_amount: tds, bank_account_id: bank.id, reference_no: `UTR${between(100000, 999999)}` }, owner.id);
     }
@@ -128,6 +131,12 @@ try {
     }
     const moving = (await c.query("SELECT id FROM trips WHERE status = 'in_transit' ORDER BY id LIMIT 1")).rows[0];
     if (moving) await insertRow(c, 'trip_halt_logs', { trip_id: moving.id, halt_type: 'breakdown', location: 'Near Bilaspur bypass', started_at: new Date(Date.now() - 3 * 3600e3) });
+    for (let i = 0; i < 26; i += 1) {
+      const t = pick(tripIds.filter((x) => x.back > 3 && x.back < 200));
+      const start = new Date(`${day(-t.back)}T14:00:00+05:30`);
+      await insertRow(c, 'trip_halt_logs', { trip_id: t.id, halt_type: pick(['breakdown', 'loading_delay', 'loading_delay', 'unloading_delay', 'rto_stop']), started_at: start, ended_at: new Date(start.getTime() + between(1, 9) * 3600e3) });
+    }
+    for (const back of [60, 95, 140, 180, 230, 290, 350]) await insertRow(c, 'maintenance_jobs', { vehicle_id: pick(trucks.slice(0, 23)).id, opened_on: day(-back), closed_on: day(-back + 1), category: pick(['repair', 'tyres', 'service']), description: pick(['Brake work', 'Tyre change', 'Service']), parts_cost: between(8, 60) * 1000, vendor: 'Sharma Motors', created_by: owner.id });
     const loan = await insertRow(c, 'bank_loans', { bank_account_id: bank.id, loan_name: 'Four tippers', lender_name: 'Demo Finance', principal_amount: 9200000, outstanding_amount: 6100000, emi_amount: 218000, interest_rate: 10.5, next_due_date: day(4) });
     for (let i = 0; i < 6; i += 1) await insertRow(c, 'bank_loan_installments', { loan_id: loan.id, due_date: day(4 + i * 30), amount: 218000 });
     const busy = (await c.query("SELECT driver_id FROM trips WHERE status = 'in_transit' LIMIT 1")).rows[0];

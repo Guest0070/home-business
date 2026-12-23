@@ -11,6 +11,7 @@ import { ApiError } from '../utils/apiError.js';
 import { body, f } from '../utils/fields.js';
 import { allow, handle } from '../utils/handler.js';
 import { updateRow } from './fleet.js';
+import { loadStatistics } from './statistics.js';
 
 // ---------------------------------------------------------------- today
 export const boardRoutes = Router();
@@ -95,6 +96,11 @@ reportRoutes.get('/summary', validate(range), handle(async (req) => {
       ${can(req.user, 'salary.view') ? '(SELECT COALESCE(SUM(amount), 0) FROM driver_salary_payments WHERE payment_date BETWEEN $1 AND $2)' : 'NULL'} AS salaries FROM trip_financials WHERE ${live}`, args)
   ]);
   return { from, to, totals: totals.rows[0], daily: daily.rows, trucks: trucks.rows, drivers: drivers.rows, routes: routes.rows, parties: parties.rows, costs: costs.rows[0] };
+}));
+
+reportRoutes.get('/statistics', validate(range), handle((req) => {
+  if (req.query.from && req.query.to && req.query.from > req.query.to) throw new ApiError(400, 'The first date is after the last date');
+  return loadStatistics(req.query.from, req.query.to);
 }));
 
 export const exportRoutes = Router();

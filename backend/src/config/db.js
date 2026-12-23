@@ -17,13 +17,11 @@ export const pool = new pg.Pool({
   ssl: sslOption(),
   max: 15,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 8000
+  connectionTimeoutMillis: 8000,
+  // CURRENT_DATE must mean "today in India" even when the database server runs on UTC.
+  onConnect: (client) => client.query(`SET TIME ZONE '${timezone.replaceAll("'", '')}'`)
 });
 pool.on('error', (error) => console.error('Idle database connection failed:', error.message));
-// CURRENT_DATE must mean "today in India" even when the database server runs on UTC.
-pool.on('connect', (client) => {
-  client.query(`SET TIME ZONE '${timezone.replaceAll("'", '')}'`).catch(() => {});
-});
 
 export async function withTransaction(work) {
   const client = await pool.connect();

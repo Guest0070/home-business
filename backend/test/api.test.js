@@ -457,6 +457,39 @@ test('the timeline covers trips and workshop days', async () => {
   assert.ok(t.trips.length > 3 && t.trips.every((x) => x.end_date >= x.start_date) && t.jobs.length > 0);
 });
 
+test('statistics agree with the trips they come from', async () => {
+  const from = day(-20); const to = day(0);
+  const s = ok(await owner.get(`/reports/statistics?from=${from}&to=${to}`));
+  const report = ok(await owner.get(`/reports/summary?from=${from}&to=${to}`)).totals;
+  for (const key of ['trips', 'tons', 'freight', 'profit', 'kmpl']) assert.equal(Number(s.now[key]), Number(report[key]), key);
+  assert.deepEqual([s.days, s.before.from, s.before.to], [21, day(-41), day(-21)]);
+
+  // Count the days each truck was out again, one trip at a time.
+  const trips = ok(await owner.get(`/trips?from=${from}&to=${to}&pageSize=200`)).rows;
+  const older = ok(await owner.get(`/trips?to=${day(-21)}&pageSize=200`)).rows;
+  assert.ok(trips.length && trips.length < 200 && older.length < 200);
+  const indiaDay = (t) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  for (const truck of s.trucks) {
+    const out = new Set();
+    for (const t of [...trips, ...older]) {
+      if (t.vehicle_id !== truck.vehicle_id || ['planned', 'cancelled'].includes(t.status)) continue;
+      const end = ['loading', 'in_transit'].includes(t.status) ? to : t.delivered_at ? indiaDay(t.delivered_at) : t.trip_date;
+      for (let i = -20; i <= 0; i += 1) if (day(i) >= t.trip_date && (day(i) <= end || day(i) === t.trip_date)) out.add(day(i));
+    }
+    assert.equal(truck.busy, out.size, truck.vehicle_no);
+    assert.ok(truck.busy <= truck.days);
+  }
+  assert.ok(s.trucks.some((t) => t.busy > 1), 'some truck was out for days');
+  const invoices = ok(await owner.get('/invoices'));
+  const owed = (list) => list.reduce((sum, i) => sum + Number(i.balance), 0).toFixed(2);
+  assert.equal((['not_due', 'd1_30', 'd31_60', 'd61_90', 'd90'].reduce((sum, k) => sum + Number(s.ageing[k]), 0)).toFixed(2), owed(invoices.filter((i) => Number(i.balance) > 0)));
+  assert.equal(s.months.length, 13);
+  assert.equal((await owner.get(`/reports/statistics?from=${to}&to=${from}`)).status, 400);
+  assert.equal((await users.dispatcher.get('/reports/statistics')).status, 403);
+  const empty = ok(await owner.get('/reports/statistics?from=2015-01-01&to=2015-02-01'));
+  assert.equal(empty.earlier, null); assert.equal(empty.now.trips, 0);
+});
+
 test('hostile text stays text', async () => {
   ok(await owner.post('/mines', { name: "=cmd|'/c calc'!A1" }), 201);
   await trip({ trip_date: day(-1), notes: '=HYPERLINK("http://x")' });

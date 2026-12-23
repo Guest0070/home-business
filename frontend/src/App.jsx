@@ -1,5 +1,5 @@
 import {
-  BarChart3, Banknote, ClipboardList, FileCheck2, Handshake, IdCard, Landmark, LayoutGrid, Menu, Plus, ReceiptIndianRupee, Route, Search, Settings, ShieldAlert, Table2, Truck, Wrench, X
+  BarChart3, ChartSpline, Banknote, ClipboardList, FileCheck2, Handshake, IdCard, Landmark, LayoutGrid, Menu, Plus, ReceiptIndianRupee, Route, Search, Settings, ShieldAlert, Table2, Truck, Wrench, X
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { api, getToken, setToken, whenSignedOut } from './lib/api.js';
@@ -15,7 +15,7 @@ const pages = {
   '': lazy(() => import('./pages/Today.jsx')), trips: lazy(() => import('./pages/Trips.jsx')), orders: lazy(() => import('./pages/Orders.jsx')),
   trucks: page(fleet, 'Trucks'), papers: page(fleet, 'Papers'), challans: page(fleet, 'Challans'), workshop: page(fleet, 'Workshop'), drivers: lazy(() => import('./pages/Drivers.jsx')),
   invoices: page(money, 'Invoices'), payments: page(money, 'Payments'), hired: page(money, 'Hired'), bank: lazy(() => import('./pages/Bank.jsx')),
-  reports: lazy(() => import('./pages/Reports.jsx')), sheet: lazy(() => import('./pages/Sheet.jsx')), settings: lazy(() => import('./pages/Settings.jsx'))
+  statistics: lazy(() => import('./pages/Statistics.jsx')), reports: lazy(() => import('./pages/Reports.jsx')), sheet: lazy(() => import('./pages/Sheet.jsx')), settings: lazy(() => import('./pages/Settings.jsx'))
 };
 const TripForm = page(() => import('./pages/Trips.jsx'), 'TripForm');
 const DriverApp = lazy(() => import('./driver/DriverApp.jsx'));
@@ -23,7 +23,7 @@ const DriverApp = lazy(() => import('./driver/DriverApp.jsx'));
 const menu = [
   ['Every day', [['', 'Today', LayoutGrid, 'ops.view'], ['trips', 'Trips', Route, 'ops.view'], ['orders', 'Delivery orders', ClipboardList, 'ops.view']]],
   ['Fleet', [['trucks', 'Trucks', Truck, 'ops.view'], ['drivers', 'Drivers', IdCard, 'ops.view'], ['papers', 'Papers', FileCheck2, 'ops.view'], ['challans', 'Challans', ShieldAlert, 'ops.view'], ['workshop', 'Workshop', Wrench, 'ops.view']]],
-  ['Money', [['invoices', 'Invoices', ReceiptIndianRupee, 'money.view'], ['payments', 'Payments', Banknote, 'money.view'], ['hired', 'Hired trucks', Handshake, 'money.view'], ['bank', 'Bank and loans', Landmark, 'bank.view'], ['reports', 'Reports', BarChart3, 'reports.view']]],
+  ['Money', [['invoices', 'Invoices', ReceiptIndianRupee, 'money.view'], ['payments', 'Payments', Banknote, 'money.view'], ['hired', 'Hired trucks', Handshake, 'money.view'], ['bank', 'Bank and loans', Landmark, 'bank.view'], ['statistics', 'Statistics', ChartSpline, 'reports.view'], ['reports', 'Reports', BarChart3, 'reports.view']]],
   ['Tools', [['sheet', 'Spreadsheet', Table2, 'ops.view'], ['settings', 'Settings', Settings, 'ops.view']]]
 ];
 
