@@ -113,6 +113,15 @@ To build it, install the Android SDK and run `./gradlew assembleRelease` in `and
 
 All of them are in `backend/.env`, with notes in [`backend/.env.example`](backend/.env.example). Never put `backend/.env` on GitHub. WheelsEye opens in its own portal, because live GPS needs API access from them. Google Sheets export needs your own Google client ID.
 
+## Web demo
+
+`demo` packs the whole app, server and PostgreSQL included, into one folder of static files with made-up data. Every visitor gets a private copy that resets on reload. Nothing in it touches your real data.
+
+```bash
+cd frontend && npm ci && cd ../backend && npm ci && cd ../demo && npm ci
+npm run build    # makes demo/dist, which any static web host can serve
+```
+
 ## Change the code
 
 ```bash

@@ -332,7 +332,7 @@ export function Files({ type, id, canAdd, label = 'Photos and papers' }) {
       <div className="files-head"><strong>{label}</strong>{canAdd && <label className="btn btn-plain"><Paperclip size={16} aria-hidden />{busy ? 'Adding…' : 'Add photo or PDF'}<input type="file" hidden multiple accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy} onChange={add} /></label>}</div>
       {files?.length === 0 && <p className="quiet">None yet.</p>}
       <ul>{files?.map((file) => <li key={file.id}><button type="button" onClick={() => open(file)}><FileText size={16} aria-hidden /><span>{file.label || file.file_name}</span></button></li>)}</ul>
-      {view && <Dialog title={view.label || view.file_name} wide onClose={() => setView(null)} foot={<>{canAdd && <Button kind="quiet" onClick={remove}>Remove</Button>}<Button onClick={() => saveFile(view.blob, view.file_name)}>{inApp ? 'Save to phone' : 'Download'}</Button></>}>{view.mime_type === 'application/pdf' ? <iframe className="viewer" title={view.file_name} src={view.url} /> : <img className="viewer" src={view.url} alt={view.label || view.file_name} />}</Dialog>}
+      {view && <Dialog title={view.label || view.file_name} wide onClose={() => setView(null)} foot={<>{canAdd && <Button kind="quiet" onClick={remove}>Remove</Button>}<Button onClick={() => saveFile(view.blob, view.file_name)}>Save file</Button></>}>{view.mime_type === 'application/pdf' ? <iframe className="viewer" title={view.file_name} src={view.url} /> : <img className="viewer" src={view.url} alt={view.label || view.file_name} />}</Dialog>}
     </div>
   );
 }

@@ -1,0 +1,15 @@
+{
+  "name": "coal-tms-web-demo",
+  "private": true,
+  "type": "module",
+  "description": "The whole app, server and database included, running inside one web page with made-up data",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "buffer": "^6.0.3",
+    "esbuild": "^0.28.2",
+    "js-sha256": "^1.1.0"
+  }
+}

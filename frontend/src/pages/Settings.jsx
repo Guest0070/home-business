@@ -89,6 +89,7 @@ function Backups() {
   return <Loaded load={load}>{(b) => <Panel title="Backups" note={b.automatic ? `One is made every day while the server is on. The newest ${b.keep} are kept.` : 'Automatic backups are switched off in backend/.env.'} flush actions={<Button kind="primary" busy={busy} onClick={async () => { setBusy(true); await attempt(() => api.post('/settings/backups'), 'Backup made'); setBusy(false); load.reload(); }}>Back up now</Button>}><div className="panel-body stack"><Notice>{b.last_error}</Notice><Notice tone="amber">These files sit on the same computer as the app, in {b.folder}. If that disk fails, both are lost. Copy the folder to a pen drive or cloud drive every week.</Notice></div><Table rows={b.files} rowKey={(x) => x.name} empty="No backups yet." columns={[{ key: 'n', label: 'File', render: (x) => x.name }, { key: 'd', label: 'Made', render: (x) => dateTime(x.created_at) }, { key: 's', label: 'Size', num: true, render: (x) => `${number(x.size / 1048576, 1)} MB` }]} /></Panel>}</Loaded>;
 }
 function PhoneApp() {
+  if (import.meta.env.VITE_DEMO) return <Panel title="Android app"><p>In the installed app, this page helps you put the Android app on your drivers’ phones.</p></Panel>;
   const here = window.location.origin;
   const host = window.location.hostname;
   const thisPc = ['localhost', '127.0.0.1', '::1'].includes(host);
