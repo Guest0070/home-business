@@ -8,11 +8,11 @@ const span = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 8640
 // The days each own truck was out on a trip, and the days it could have been.
 // A truck counts from its first trip or the day it was added, whichever is earlier.
 const useSql = `
-  own AS (SELECT v.id, v.vehicle_no, LEAST(v.created_at::date, (SELECT MIN(trip_date) FROM trips WHERE vehicle_id = v.id AND status <> 'cancelled')) AS since FROM vehicles v WHERE v.ownership = 'own' AND v.is_active),
-  days AS (SELECT o.id, g::date AS day FROM own o, generate_series(GREATEST(o.since, $1::date)::timestamp, LEAST($2::date, CURRENT_DATE)::timestamp, '1 day') g),
-  busy AS (SELECT DISTINCT t.vehicle_id AS id, g::date AS day FROM trips t JOIN own o ON o.id = t.vehicle_id, generate_series(GREATEST(t.trip_date, $1::date)::timestamp,
+  own AS MATERIALIZED (SELECT v.id, v.vehicle_no, LEAST(v.created_at::date, (SELECT MIN(trip_date) FROM trips WHERE vehicle_id = v.id AND status <> 'cancelled')) AS since FROM vehicles v WHERE v.ownership = 'own' AND v.is_active),
+  days AS MATERIALIZED (SELECT o.id, g::date AS day FROM own o, generate_series(GREATEST(o.since, $1::date)::timestamp, LEAST($2::date, CURRENT_DATE)::timestamp, '1 day') g),
+  busy AS MATERIALIZED (SELECT DISTINCT t.vehicle_id AS id, g::date AS day FROM trips t JOIN own o ON o.id = t.vehicle_id, generate_series(GREATEST(t.trip_date, $1::date)::timestamp,
       LEAST(CASE WHEN t.status IN ('loading', 'in_transit') THEN CURRENT_DATE ELSE GREATEST(t.delivered_at::date, t.trip_date) END, $2::date)::timestamp, '1 day') g
-    WHERE t.status NOT IN ('cancelled', 'planned') AND t.trip_date <= $2)`;
+    WHERE t.status NOT IN ('cancelled', 'planned') AND t.trip_date <= $2 AND (t.status IN ('loading', 'in_transit') OR GREATEST(t.delivered_at::date, t.trip_date) >= $1))`;
 const live = "status <> 'cancelled' AND trip_date BETWEEN $1 AND $2";
 const kmpl = 'ROUND(SUM(distance_km) FILTER (WHERE diesel_litres > 0) / NULLIF(SUM(diesel_litres) FILTER (WHERE distance_km IS NOT NULL), 0), 2)';
 
@@ -60,19 +60,20 @@ export async function loadStatistics(fromGiven, toGiven) {
   const args = [from, to];
   const [now, earlier, months, monthUse, calendar, trucks, parties, ageing, diesel, drivers, halts, routes, pace] = await Promise.all([
     headline(from, to), headline(...before),
-    query(`SELECT to_char(g, 'YYYY-MM-DD') AS month, COUNT(t.id)::INT AS trips, COALESCE(SUM(t.weight_tons), 0) AS tons, COALESCE(SUM(t.freight), 0) AS freight, COALESCE(SUM(t.total_expense), 0) AS expenses, COALESCE(SUM(t.profit), 0) AS profit,
-        ROUND(SUM(t.total_expense) / NULLIF(SUM(t.weight_tons), 0), 0) AS cost_per_ton, ${kmpl.replaceAll('distance_km', 't.distance_km').replaceAll('diesel_litres', 't.diesel_litres')} AS kmpl,
-        ROUND(SUM(t.diesel_cost) / NULLIF(SUM(t.diesel_litres) FILTER (WHERE t.diesel_cost > 0), 0), 2) AS diesel_price, COALESCE(SUM(t.shortage_tons), 0) AS shortage
-      FROM generate_series(date_trunc('month', CURRENT_DATE::timestamp) - INTERVAL '12 months', date_trunc('month', CURRENT_DATE::timestamp), '1 month') g
-      LEFT JOIN trip_financials t ON t.trip_date >= g::date AND t.trip_date < (g + INTERVAL '1 month')::date AND t.trip_date <= CURRENT_DATE AND t.status <> 'cancelled' GROUP BY g ORDER BY g`),
+    query(`WITH t AS (SELECT date_trunc('month', trip_date::timestamp) AS month, COUNT(*)::INT AS trips, SUM(weight_tons) AS tons, SUM(freight) AS freight, SUM(total_expense) AS expenses, SUM(profit) AS profit,
+        ROUND(SUM(total_expense) / NULLIF(SUM(weight_tons), 0), 0) AS cost_per_ton, ${kmpl} AS kmpl, ROUND(SUM(diesel_cost) FILTER (WHERE diesel_litres > 0) / NULLIF(SUM(diesel_litres) FILTER (WHERE diesel_cost > 0), 0), 2) AS diesel_price, SUM(shortage_tons) AS shortage
+        FROM trip_financials WHERE status <> 'cancelled' AND trip_date BETWEEN (date_trunc('month', CURRENT_DATE::timestamp) - INTERVAL '12 months')::date AND CURRENT_DATE GROUP BY 1)
+      SELECT to_char(g, 'YYYY-MM-DD') AS month, COALESCE(trips, 0) AS trips, COALESCE(tons, 0) AS tons, COALESCE(freight, 0) AS freight, COALESCE(expenses, 0) AS expenses, COALESCE(profit, 0) AS profit, cost_per_ton, kmpl, diesel_price, COALESCE(shortage, 0) AS shortage
+      FROM generate_series(date_trunc('month', CURRENT_DATE::timestamp) - INTERVAL '12 months', date_trunc('month', CURRENT_DATE::timestamp), '1 month') g LEFT JOIN t ON t.month = g ORDER BY g`),
     query(`WITH ${useSql}, d AS (SELECT to_char(day, 'YYYY-MM-01') AS month, COUNT(*) AS n FROM days GROUP BY 1), b AS (SELECT to_char(day, 'YYYY-MM-01') AS month, COUNT(*) AS n FROM busy GROUP BY 1)
       SELECT d.month, ROUND(COALESCE(b.n, 0) * 100.0 / d.n, 1) AS truck_use FROM d LEFT JOIN b USING (month)`, [`${shift(`${today().slice(0, 7)}-01`, -366).slice(0, 7)}-01`, today()]),
     query(`SELECT to_char(g, 'YYYY-MM-DD') AS day, COUNT(t.id)::INT AS trips, COALESCE(SUM(t.weight_tons), 0) AS tons FROM generate_series(date_trunc('week', CURRENT_DATE::timestamp) - INTERVAL '25 weeks', CURRENT_DATE::timestamp, '1 day') g
       LEFT JOIN trips t ON t.trip_date = g::date AND t.status NOT IN ('cancelled', 'planned') GROUP BY g ORDER BY g`),
-    query(`WITH ${useSql} SELECT o.id AS vehicle_id, o.vehicle_no, (SELECT COUNT(*)::INT FROM days d WHERE d.id = o.id) AS days, (SELECT COUNT(*)::INT FROM busy b WHERE b.id = o.id) AS busy,
+    query(`WITH ${useSql} SELECT o.id AS vehicle_id, o.vehicle_no, COALESCE(d.n, 0) AS days, COALESCE(b.n, 0) AS busy,
         COALESCE(t.trips, 0) AS trips, t.kmpl, COALESCE(t.freight, 0) AS freight, COALESCE(m.cost, 0) AS workshop,
         COALESCE(t.profit, 0) - COALESCE(m.cost, 0) - COALESCE((SELECT SUM(paid_amount) FROM traffic_challans c WHERE c.vehicle_id = o.id AND c.status = 'paid' AND NOT c.recover_from_driver AND c.paid_on BETWEEN $1 AND $2), 0) AS net_profit
-      FROM own o LEFT JOIN (SELECT vehicle_id, COUNT(*)::INT AS trips, SUM(freight) AS freight, SUM(profit) AS profit, ${kmpl} AS kmpl FROM trip_financials WHERE ${live} GROUP BY vehicle_id) t ON t.vehicle_id = o.id
+      FROM own o LEFT JOIN (SELECT id, COUNT(*)::INT AS n FROM days GROUP BY id) d ON d.id = o.id LEFT JOIN (SELECT id, COUNT(*)::INT AS n FROM busy GROUP BY id) b ON b.id = o.id
+      LEFT JOIN (SELECT vehicle_id, COUNT(*)::INT AS trips, SUM(freight) AS freight, SUM(profit) AS profit, ${kmpl} AS kmpl FROM trip_financials WHERE ${live} GROUP BY vehicle_id) t ON t.vehicle_id = o.id
       LEFT JOIN (SELECT vehicle_id, SUM(total_cost) AS cost FROM maintenance_jobs WHERE opened_on BETWEEN $1 AND $2 GROUP BY vehicle_id) m ON m.vehicle_id = o.id ORDER BY net_profit DESC, o.vehicle_no`, args),
     query(`SELECT p.id AS factory_id, p.name AS factory_name, p.credit_days, COALESCE(b.freight, 0) AS freight, COALESCE(b.trips, 0) AS trips, l.pending_balance, l.overdue_amount, d.days_to_pay
       FROM factories p JOIN party_ledger l ON l.factory_id = p.id
