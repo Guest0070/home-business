@@ -26,7 +26,7 @@ async function until(what, check, seconds = 40) {
   throw new Error(`Waited ${seconds}s for: ${what}. Last: ${last}`);
 }
 const picture = (name) => fs.writeFileSync(path.join(shots, `${name}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 5e7 }));
-const step = async (name, work) => { process.stdout.write(`${name} ... `); const note = await work(); console.log(note ? `ok, ${note}` : 'ok'); };
+const step = async (name, work) => { process.stdout.write(`${name} ... `); const note = await Promise.race([work(), wait(150000).then(() => { throw new Error('This step took more than 150 seconds'); })]); console.log(note ? `ok, ${note}` : 'ok'); };
 
 let server;
 async function startServer() {
@@ -56,10 +56,20 @@ await startServer();
 
 const [device] = await _android.devices();
 let page;
-const openPage = async () => { const view = await device.webView({ pkg: app }, { timeout: 60000 }); page = await view.page(); page.setDefaultTimeout(30000); return page; };
+// After a restart the old page can still be listed for a moment, so match the running process.
+const openPage = async () => {
+  const view = await until('the page inside the app', () => { const pid = Number(shell(`pidof ${app} || true`).trim()); return pid && device.webViews().find((v) => v.pid() === pid); }, 60);
+  page = await view.page(); page.setDefaultTimeout(30000); return page; };
 const connectLink = (address) => shell(`am start -W -a android.intent.action.VIEW -d 'coaltms://connect?server=${encodeURIComponent(address)}' ${app}`);
 const relaunch = async () => { shell(`am force-stop ${app}`); shell(`am start -W -n ${app}/com.coaltms.app.MainActivity`); };
 
+function finish() {
+  const crashes = adb('logcat', '-d', '-b', 'crash');
+  assert.ok(!crashes.includes('com.coaltms.app'), crashes);
+  console.log('No crashes. All phone checks passed.');
+  server.kill('SIGKILL');
+  process.exit(0);
+}
 try {
   try { adb('uninstall', app); } catch { /* not there */ }
   adb('install', '-t', path.join(root, 'android/app/build/outputs/apk/trial/app-trial.apk'));
@@ -67,6 +77,11 @@ try {
 
   await step('refuses an internet address without https', async () => { connectLink('http://tms.example.com'); await press('Connect'); await reads('must start with https'); picture('1-connect'); });
   await step('says when nothing answers', async () => { connectLink(`http://${host}:4999`); await press('Connect'); await reads('No answer from'); });
+  const viewer = Number(shell('dumpsys webviewupdate').match(/Current WebView package[^(]*\(name, version\): \([^,]+, (\d+)/)?.[1]);
+  if (viewer < 107) {
+    await step(`asks for an update when the phone's page viewer is too old (${viewer})`, async () => { connectLink(`http://${host}:4000`); await press('Connect'); await reads('Android System WebView'); picture('2-old-viewer'); });
+    finish();
+  }
   await step('connects to the server', async () => { connectLink(`http://${host}:4000`); await press('Connect'); await openPage(); await page.waitForSelector('[name=login]'); });
 
   const owner = (await api('/auth/login', null, { login: 'owner@demo.local', password: 'demo-pass-123' })).token;
@@ -163,9 +178,7 @@ try {
     await stopServer(); shell(`pm clear ${app}`); connectLink(`http://${host}:4000`); await press('Connect'); await reads('No answer from');
   });
 
-  const crashes = adb('logcat', '-d', '-b', 'crash');
-  assert.ok(!crashes.includes('com.coaltms.app'), crashes);
-  console.log('No crashes. All phone checks passed.');
+  finish();
 } catch (error) {
   console.error(error);
   picture('failed');
@@ -173,6 +186,5 @@ try {
   process.exitCode = 1;
 } finally {
   server.kill('SIGKILL');
-  await device.close().catch(() => {});
   process.exit();
 }

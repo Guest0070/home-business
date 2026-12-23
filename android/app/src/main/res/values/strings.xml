@@ -17,6 +17,9 @@
     <string name="unsafe_help">The security certificate of %1$s is not valid, so the app did not connect.</string>
     <string name="try_again">Try again</string>
     <string name="change_server">Change server</string>
+    <string name="old_title">One update is needed</string>
+    <string name="old_help">This phone has an old copy of Android System WebView, which shows the screens. Update it in the Play Store, then come back here.</string>
+    <string name="old_button">Open the Play Store</string>
     <string name="saved">Saved in Downloads: %1$s</string>
     <string name="saved_app">No app on this phone opens this file. It is saved as %1$s.</string>
     <string name="save_failed">The file could not be saved.</string>

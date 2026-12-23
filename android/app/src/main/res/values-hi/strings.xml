@@ -17,6 +17,9 @@
     <string name="unsafe_help">%1$s का सुरक्षा प्रमाणपत्र सही नहीं है, इसलिए ऐप नहीं जुड़ा।</string>
     <string name="try_again">दोबारा कोशिश करें</string>
     <string name="change_server">सर्वर बदलें</string>
+    <string name="old_title">एक अपडेट चाहिए</string>
+    <string name="old_help">इस फोन में Android System WebView पुराना है, जिससे स्क्रीन दिखती है। Play Store में उसे अपडेट करें, फिर यहाँ वापस आएँ।</string>
+    <string name="old_button">Play Store खोलें</string>
     <string name="saved">Downloads में सेव हुआ: %1$s</string>
     <string name="saved_app">इस फाइल को खोलने वाला ऐप फोन में नहीं है। %1$s नाम से सेव है।</string>
     <string name="save_failed">फाइल सेव नहीं हो सकी।</string>

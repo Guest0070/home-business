@@ -57,8 +57,18 @@ class MainActivity : Activity() {
             finish()
             return
         }
+        if (webViewVersion() in 1 until OLDEST_WEBVIEW) {
+            fillScreen(greenPage {
+                words(getString(R.string.old_title), 28f, bold = true)
+                words(getString(R.string.old_help))
+                action(R.string.old_button, strong = true) { openOutside("https://play.google.com/store/apps/details?id=${WebViewCompat.getCurrentWebViewPackage(context)?.packageName ?: "com.google.android.webview"}".toUri()) }
+                action(R.string.try_again, strong = false) { recreate() }
+            })
+            return
+        }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG || BuildConfig.TRIAL)
         web = WebView(this)
+        web.setBackgroundColor(getColor(R.color.page)) // no black flash while the first page loads
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -103,6 +113,9 @@ class MainActivity : Activity() {
             if (closed != "true") if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
         }
     }
+
+    /** Android's built-in page viewer updates through the Play Store. A phone that never did cannot show these screens. */
+    private fun webViewVersion() = WebViewCompat.getCurrentWebViewPackage(this)?.versionName?.substringBefore('.')?.toIntOrNull() ?: 0
 
     // ------------------------------------------------------------ pages
     private inner class Pages : WebViewClient() {
@@ -249,5 +262,6 @@ class MainActivity : Activity() {
     companion object {
         const val LINK = "link"
         private const val PICK = 7
+        private const val OLDEST_WEBVIEW = 107
     }
 }
