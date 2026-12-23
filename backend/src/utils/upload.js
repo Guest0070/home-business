@@ -1,0 +1,28 @@
+import multer from 'multer';
+import { requestContext } from '../config/context.js';
+import { ApiError } from './apiError.js';
+
+/** Accepts one in-memory file. Reading the upload loses the request context, so it is set again here. */
+export function uploadFile(extensions, maxMb = 8) {
+  const single = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: maxMb * 1024 * 1024, files: 1, fields: 20 },
+    fileFilter: (_req, file, done) => {
+      const name = file.originalname.toLowerCase();
+      if (extensions.some((e) => name.endsWith(e))) done(null, true);
+      else done(new ApiError(400, `Choose a ${extensions.join(' or ')} file`));
+    }
+  }).single('file');
+  return (req, res, next) => single(req, res, (error) => {
+    if (error) return next(error);
+    if (!req.file) return next(new ApiError(400, 'Choose a file first'));
+    return requestContext.run({ userId: req.user?.id }, next);
+  });
+}
+
+export async function sendWorkbook(res, workbook, filename) {
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  await workbook.xlsx.write(res);
+  res.end();
+}

@@ -1,11 +1,14 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
-import { saveTripFromPayload } from './tripService.js';
+import { today } from '../config/env.js';
+import { saveTrip } from './tripService.js';
 import { ApiError } from '../utils/apiError.js';
+import { normaliseText, parseDateText } from '../utils/excelValues.js';
 
 const columns = [
   { header: 'trip_date', key: 'trip_date', width: 14 },
   { header: 'lr_number', key: 'lr_number', width: 20 },
+  { header: 'status', key: 'status', width: 14 },
   { header: 'do_number', key: 'do_number', width: 18 },
   { header: 'vehicle_no', key: 'vehicle_no', width: 18 },
   { header: 'driver_name', key: 'driver_name', width: 24 },
@@ -13,6 +16,7 @@ const columns = [
   { header: 'factory_name', key: 'factory_name', width: 24 },
   { header: 'weight_tons', key: 'weight_tons', width: 14 },
   { header: 'rate_per_ton', key: 'rate_per_ton', width: 14 },
+  { header: 'received_tons', key: 'received_tons', width: 14 },
   { header: 'return_party_name', key: 'return_party_name', width: 22 },
   { header: 'return_from_name', key: 'return_from_name', width: 22 },
   { header: 'return_to_name', key: 'return_to_name', width: 22 },
@@ -23,6 +27,7 @@ const columns = [
   { header: 'driver_allowance', key: 'driver_allowance', width: 16 },
   { header: 'toll', key: 'toll', width: 12 },
   { header: 'other_expenses', key: 'other_expenses', width: 18 },
+  { header: 'hire_charges', key: 'hire_charges', width: 14 },
   { header: 'return_notes', key: 'return_notes', width: 26 },
   { header: 'notes', key: 'notes', width: 30 }
 ];
@@ -39,29 +44,17 @@ function styleSheet(sheet) {
   };
 }
 
-function normaliseText(value) {
-  if (value === null || value === undefined) return '';
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  if (typeof value === 'object' && value.text) return String(value.text).trim();
-  return String(value).trim();
-}
-
-function parseDateText(value) {
-  const text = normaliseText(value);
-  if (!text) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('must use yyyy-mm-dd');
-  return text;
-}
-
 function parseNumber(value, label, { positive = false, nonNegative = false } = {}) {
   const text = normaliseText(value);
   if (!text) return null;
-  const number = Number(text);
+  const number = Number(text.replaceAll(',', ''));
   if (!Number.isFinite(number)) throw new Error(`${label} must be a valid number`);
   if (positive && number <= 0) throw new Error(`${label} must be greater than zero`);
   if (nonNegative && number < 0) throw new Error(`${label} cannot be negative`);
   return number;
 }
+
+const statusNames = { planned: 'planned', loading: 'loading', 'in transit': 'in_transit', 'on road': 'in_transit', 'on the road': 'in_transit', delivered: 'delivered' };
 
 function lower(value) {
   return normaliseText(value).toLowerCase();
@@ -114,7 +107,7 @@ function readRows(sheet) {
     const tripDateRaw = getCellValue(row, headerMap, ['trip_date']);
     const lrNumber = normaliseText(getCellValue(row, headerMap, ['lr_number'])) || null;
     const doNumber = normaliseText(getCellValue(row, headerMap, ['do_number', 'delivery_order_no'])) || null;
-    const vehicleNo = normaliseText(getCellValue(row, headerMap, ['vehicle_no'])).toUpperCase() || null;
+    const vehicleNo = normaliseText(getCellValue(row, headerMap, ['vehicle_no'])).toUpperCase().replace(/[\s-]+/g, '') || null;
     const driverName = normaliseText(getCellValue(row, headerMap, ['driver_name'])) || null;
     const mineName = normaliseText(getCellValue(row, headerMap, ['mine_name'])) || null;
     const factoryName = normaliseText(getCellValue(row, headerMap, ['factory_name', 'party_name'])) || null;
@@ -161,6 +154,10 @@ function readRows(sheet) {
     let driverAllowance = null;
     let toll = null;
     let otherExpenses = null;
+    let hireCharges = null;
+    let receivedTons = null;
+    const statusText = lower(getCellValue(row, headerMap, ['status'])).replaceAll('_', ' ');
+    if (statusText && !statusNames[statusText] && !['closed', 'cancelled'].includes(statusText)) errors.push('status must be planned, loading, in transit or delivered');
 
     try { tripDate = parseDateText(tripDateRaw); } catch (error) { errors.push(`trip_date ${error.message}`); }
     try { weightTons = parseNumber(getCellValue(row, headerMap, ['weight_tons']), 'weight_tons', { positive: true }); } catch (error) { errors.push(error.message); }
@@ -173,8 +170,14 @@ function readRows(sheet) {
     try { toll = parseNumber(getCellValue(row, headerMap, ['toll']), 'toll', { nonNegative: true }); } catch (error) { errors.push(error.message); }
     try { otherExpenses = parseNumber(getCellValue(row, headerMap, ['other_expenses']), 'other_expenses', { nonNegative: true }); } catch (error) { errors.push(error.message); }
 
+    try { hireCharges = parseNumber(getCellValue(row, headerMap, ['hire_charges']), 'hire_charges', { nonNegative: true }); } catch (error) { errors.push(error.message); }
+    try { receivedTons = parseNumber(getCellValue(row, headerMap, ['received_tons', 'factory_weight_tons']), 'received_tons', { nonNegative: true }); } catch (error) { errors.push(error.message); }
+
     rows.push({
       rowNumber,
+      status: statusNames[statusText] || null,
+      hire_charges: hireCharges,
+      received_tons: receivedTons,
       trip_date: tripDate,
       lr_number: lrNumber,
       do_number: doNumber,
@@ -225,6 +228,7 @@ async function enrichRows(rows) {
         `SELECT
           t.id,
           t.trip_date,
+          t.status,
           t.lr_number,
           t.vehicle_id,
           v.vehicle_no,
@@ -263,7 +267,7 @@ async function enrichRows(rows) {
     query(`SELECT mine_id, factory_id, distance_km FROM routes`)
   ]);
 
-  const vehicleMap = new Map(vehicles.rows.map((row) => [row.vehicle_no.toUpperCase(), row]));
+  const vehicleMap = new Map(vehicles.rows.map((row) => [row.vehicle_no.toUpperCase().replace(/[\s-]+/g, ''), row]));
   const deliveryOrderMap = new Map(deliveryOrders.rows.map((row) => [row.do_number.toLowerCase(), row]));
   const mineMap = new Map(mines.rows.map((row) => [row.name.toLowerCase(), row]));
   const factoryMap = new Map(factories.rows.map((row) => [row.name.toLowerCase(), row]));
@@ -271,6 +275,8 @@ async function enrichRows(rows) {
   const existingTripMap = new Map(existingTrips.rows.map((row) => [row.lr_number, row]));
   const routeMap = new Map(routes.rows.map((row) => [`${row.mine_id}|${row.factory_id}`, row]));
 
+  const seenLr = new Set();
+  const seenActive = new Set();
   return rows.map((row) => {
     const existing = row.lr_number ? existingTripMap.get(row.lr_number) || null : null;
     const action = existing ? 'update' : 'create';
@@ -304,8 +310,22 @@ async function enrichRows(rows) {
     if (vehicle && !vehicle.is_active) {
       row.errors.push(`vehicle ${row.vehicle_no} is inactive`);
     }
-    if (vehicle?.status === 'repair') {
-      row.errors.push(`vehicle ${row.vehicle_no} is under repair`);
+    if (row.lr_number) {
+      if (seenLr.has(row.lr_number)) row.errors.push('this LR number appears twice in the file');
+      seenLr.add(row.lr_number);
+    }
+    if (existing && ['closed', 'cancelled'].includes(existing.status)) row.errors.push(`trip is ${existing.status}, reopen it in the app before changing it`);
+    if (existing && row.status && row.status !== existing.status) row.warnings.push('Status of an existing trip is changed in the app, not from Excel');
+    if (!existing) {
+      row.status ??= row.trip_date && row.trip_date < today() ? 'delivered' : 'planned';
+      if (['loading', 'in_transit'].includes(row.status) && vehicle) {
+        if (vehicle.status === 'repair') row.errors.push(`${row.vehicle_no} is in the workshop`);
+        if (vehicle.status === 'on_trip' || seenActive.has(vehicle.id)) row.errors.push(`${row.vehicle_no} is already on another trip`);
+        seenActive.add(vehicle.id);
+      }
+    }
+    if (Number(row.return_weight_tons) * Number(row.return_rate_per_ton) > 0 && !row.return_party_name && !existing?.return_party_name) {
+      row.errors.push('return_party_name is needed when there is return freight');
     }
 
     if (!deliveryOrder && row.mine_name && !mine) {
@@ -373,7 +393,10 @@ async function enrichRows(rows) {
       return_weight_tons: finalReturnWeightTons,
       return_rate_per_ton: finalReturnRatePerTon
     };
+    row.existing_id = existing?.id || null;
     row.importPayload = {
+      status: row.status || undefined,
+      received_tons: row.received_tons ?? undefined,
       trip_date: row.trip_date || undefined,
       lr_number: row.lr_number || undefined,
       do_number: row.do_number || undefined,
@@ -395,7 +418,8 @@ async function enrichRows(rows) {
         diesel_cost: row.diesel_cost ?? undefined,
         driver_allowance: row.driver_allowance ?? undefined,
         toll: row.toll ?? undefined,
-        other_expenses: row.other_expenses ?? undefined
+        other_expenses: row.other_expenses ?? undefined,
+        hire_charges: row.hire_charges ?? undefined
       }
     };
 
@@ -414,7 +438,17 @@ export async function importTripsFromWorkbook(buffer, userId) {
   await withTransaction(async (client) => {
     for (const row of summary.rows) {
       if (row.errors.length) continue;
-      await saveTripFromPayload(client, row.importPayload, userId);
+      try {
+        await client.query('SAVEPOINT trip_row');
+        await saveTrip(client, row.importPayload, userId, { existingId: row.existing_id, partial: true });
+        await client.query('RELEASE SAVEPOINT trip_row');
+      } catch (error) {
+        if (!error.statusCode && error.code !== 'TMS01') throw error;
+        await client.query('ROLLBACK TO SAVEPOINT trip_row');
+        row.errors.push(error.message);
+        if (row.action === 'create') summary.creates -= 1; else summary.updates -= 1;
+        summary.failed += 1;
+      }
     }
   });
 
@@ -515,8 +549,11 @@ export async function buildTripTemplateWorkbook() {
   help.columns = [{ width: 30 }, { width: 90 }];
   help.addRows([
     ['Column', 'How to fill'],
-    ['trip_date', 'Required for new trips. Use yyyy-mm-dd. For updates, leave blank to keep the current date.'],
+    ['trip_date', 'Required for new trips. Dates like 23/12/2026 or 2026-12-23. For updates, leave blank to keep the current date.'],
     ['lr_number', 'Optional for new trips. Leave blank to auto-assign. For later updates, keep the exported LR number and fill only the new values.'],
+    ['status', 'Optional for new trips: planned, loading, in transit or delivered. Blank means delivered for past dates, planned otherwise.'],
+    ['received_tons', 'Optional. Weight received at the factory.'],
+    ['hire_charges', 'Only for hired (market) trucks: what you pay the truck owner.'],
     ['do_number', 'Optional. If provided, mine and factory are pulled from the D.O. automatically.'],
     ['vehicle_no', 'Required for new trips. Must match an existing truck number. Blank on updates means keep the current truck.'],
     ['driver_name', 'Required for new trips. If the name does not exist yet, the driver will be created automatically. Blank on updates means keep the current driver.'],
@@ -537,6 +574,7 @@ export async function buildTripExportWorkbook() {
     `SELECT
       t.trip_date,
       t.lr_number,
+      t.status,
       dord.do_number,
       v.vehicle_no,
       t.driver_name,
@@ -544,6 +582,7 @@ export async function buildTripExportWorkbook() {
       f.name AS factory_name,
       t.weight_tons,
       t.rate_per_ton,
+      t.received_tons,
       t.return_party_name,
       t.return_from_name,
       t.return_to_name,
@@ -554,6 +593,7 @@ export async function buildTripExportWorkbook() {
       COALESCE(e.driver_allowance, 0) AS driver_allowance,
       COALESCE(e.toll, 0) AS toll,
       COALESCE(e.other_expenses, 0) AS other_expenses,
+      COALESCE(e.hire_charges, 0) AS hire_charges,
       t.return_notes,
       t.notes
      FROM trips t

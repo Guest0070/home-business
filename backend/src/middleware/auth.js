@@ -1,26 +1,31 @@
 import jwt from 'jsonwebtoken';
+import { requestContext } from '../config/context.js';
+import { query } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
 
-export function authenticate(req, _res, next) {
-  const header = req.headers.authorization;
-  if (!header?.startsWith('Bearer ')) {
-    return next(new ApiError(401, 'Missing bearer token'));
-  }
-
+/** The role comes from the database on every request, so switching a login off works at once. */
+export async function authenticate(req, _res, next) {
   try {
-    req.user = jwt.verify(header.slice(7), process.env.JWT_SECRET);
-    next();
-  } catch (_error) {
-    next(new ApiError(401, 'Invalid or expired token'));
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) throw new ApiError(401, 'Please sign in');
+    let claims;
+    try {
+      claims = jwt.verify(header.slice(7), process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    } catch {
+      throw new ApiError(401, 'Your session has ended. Please sign in again.');
+    }
+    const result = await query(
+      'SELECT id, name, email, phone, role, driver_id, must_change_password, token_version FROM users WHERE id = $1 AND is_active',
+      [claims.id]
+    );
+    const user = result.rows[0];
+    if (!user || user.token_version !== (claims.v ?? 0)) throw new ApiError(401, 'Your session has ended. Please sign in again.');
+    req.user = user;
+    if (user.must_change_password && !['/api/auth/me', '/api/auth/password'].includes(req.originalUrl.split('?')[0])) {
+      throw new ApiError(403, 'Choose a new password first', { mustChangePassword: true });
+    }
+    requestContext.run({ userId: user.id }, next);
+  } catch (error) {
+    next(error);
   }
 }
-
-export function authorize(...roles) {
-  return (req, _res, next) => {
-    if (!roles.includes(req.user.role)) {
-      return next(new ApiError(403, 'You do not have permission for this action'));
-    }
-    next();
-  };
-}
-

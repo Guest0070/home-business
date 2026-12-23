@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
+import { normaliseText, parseDateText } from '../utils/excelValues.js';
 
 const columns = [
   { header: 'do_number', key: 'do_number', width: 18 },
@@ -32,24 +33,10 @@ function styleSheet(sheet) {
   };
 }
 
-function normaliseText(value) {
-  if (value === null || value === undefined) return '';
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  if (typeof value === 'object' && value.text) return String(value.text).trim();
-  return String(value).trim();
-}
-
-function parseDateText(value) {
-  const text = normaliseText(value);
-  if (!text) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('must use yyyy-mm-dd');
-  return text;
-}
-
 function parseNumber(value, label, { positive = false, nonNegative = false } = {}) {
   const text = normaliseText(value);
   if (!text) return null;
-  const number = Number(text);
+  const number = Number(text.replaceAll(',', ''));
   if (!Number.isFinite(number)) throw new Error(`${label} must be a valid number`);
   if (positive && number <= 0) throw new Error(`${label} must be greater than zero`);
   if (nonNegative && number < 0) throw new Error(`${label} cannot be negative`);
@@ -351,11 +338,11 @@ export async function buildDeliveryOrderTemplateWorkbook() {
   help.addRows([
     ['Column', 'How to fill'],
     ['do_number', 'Required. Existing D.O. numbers will be updated, new numbers will create fresh delivery orders.'],
-    ['issue_date', 'Required for new rows. Blank on updates means keep the current issue date. Use yyyy-mm-dd.'],
+    ['issue_date', 'Required for new rows. Blank on updates means keep the current issue date. Dates like 23/12/2026 or 2026-12-23.'],
     ['mine_name / factory_name', 'Optional. Must match existing master names exactly enough to be found. Blank on updates keeps the current route.'],
     ['total_tons', 'Required for new rows. Blank on updates keeps the current ordered tonnage.'],
     ['rate_per_ton', 'Optional. Blank on updates keeps the current rate.'],
-    ['dispatch_target_date / valid_until', 'Optional. Blank on updates keeps the current dates. Use yyyy-mm-dd.'],
+    ['dispatch_target_date / valid_until', 'Optional. Blank on updates keeps the current dates. Dates like 23/12/2026 or 2026-12-23.'],
     ['broker_name', 'Optional. Blank on updates keeps the current broker.'],
     ['priority', 'Optional. Use low, normal, high, or urgent. Blank on updates keeps the current priority.'],
     ['status', 'Optional. Use open, completed, or cancelled. Blank on updates keeps the current status.'],

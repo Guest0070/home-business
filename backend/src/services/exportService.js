@@ -1,27 +1,16 @@
 import { query } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
 
-function normalizeDateOnly(value) {
-  if (!value) return '';
-  return String(value).slice(0, 10);
-}
-
-function buildDateWhere(column, filters = {}, timestampColumn = null) {
+function buildDateWhere(column, filters = {}) {
   const values = [];
   const clauses = [];
 
-  if (filters.from_at) {
-    values.push(timestampColumn ? filters.from_at : normalizeDateOnly(filters.from_at));
-    clauses.push(`${timestampColumn || column} >= $${values.length}`);
-  } else if (filters.from) {
+  if (filters.from) {
     values.push(filters.from);
     clauses.push(`${column} >= $${values.length}`);
   }
 
-  if (filters.to_at) {
-    values.push(timestampColumn ? filters.to_at : normalizeDateOnly(filters.to_at));
-    clauses.push(`${timestampColumn || column} <= $${values.length}`);
-  } else if (filters.to) {
+  if (filters.to) {
     values.push(filters.to);
     clauses.push(`${column} <= $${values.length}`);
   }
@@ -34,7 +23,6 @@ function buildDateWhere(column, filters = {}, timestampColumn = null) {
 
 function formatDateValue(value) {
   if (!value) return '';
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
   return String(value).slice(0, 10);
 }
 
@@ -43,8 +31,10 @@ export function toCsv(rows) {
   const headers = Object.keys(rows[0]);
   const escape = (value) => {
     if (value === null || value === undefined) return '';
-    const text = value instanceof Date ? value.toISOString().slice(0, 10) : String(value);
-    if (/[",\n]/.test(text)) {
+    let text = value instanceof Date ? value.toISOString() : String(value);
+    // A cell that starts like a formula would run when the file is opened in Excel.
+    if (/^[=+\-@\t]/.test(text) && Number.isNaN(Number(text))) text = `'${text}`;
+    if (/[",\n\r]/.test(text)) {
       return `"${text.replaceAll('"', '""')}"`;
     }
     return text;
@@ -139,12 +129,12 @@ export function applyExportPreset(kind, rows, preset = 'standard') {
 
 export async function loadDataset(kind, filters = {}) {
   if (kind === 'trip-profit') {
-    const { where, values } = buildDateWhere('trip_date', filters, 'created_at');
-    return query(`SELECT * FROM trip_financials ${where} ORDER BY trip_date DESC, created_at DESC`, values).then((result) => result.rows);
+    const { where, values } = buildDateWhere('trip_date', filters);
+    return query(`SELECT trip_date, lr_number, status, vehicle_no, ownership, driver_name, do_number, mine_name, factory_name, distance_km, weight_tons, received_tons, shortage_tons, rate_per_ton, outward_freight, return_party_name, return_freight, freight, diesel_litres, diesel_cost, driver_allowance, toll, other_expenses, hire_charges, total_expense, profit, mileage, abnormal_diesel, notes FROM trip_financials ${where} ORDER BY trip_date DESC, created_at DESC`, values).then((result) => result.rows);
   }
 
   if (kind === 'truck-profit') {
-    const { where, values } = buildDateWhere('trip_date', filters, 'created_at');
+    const { where, values } = buildDateWhere('trip_date', filters);
     return query(
       `SELECT vehicle_id, vehicle_no, ownership, COUNT(*)::INT AS trips,
         ROUND(SUM(freight), 2) AS freight,
@@ -152,7 +142,7 @@ export async function loadDataset(kind, filters = {}) {
         ROUND(SUM(profit), 2) AS profit,
         ROUND(SUM(distance_km), 2) AS distance_km
        FROM trip_financials
-       ${where}
+       ${where ? `${where} AND status <> 'cancelled'` : "WHERE status <> 'cancelled'"}
        GROUP BY vehicle_id, vehicle_no, ownership
        ORDER BY profit DESC`,
       values
@@ -160,7 +150,7 @@ export async function loadDataset(kind, filters = {}) {
   }
 
   if (kind === 'driver-performance') {
-    const { where, values } = buildDateWhere('trip_date', filters, 'created_at');
+    const { where, values } = buildDateWhere('trip_date', filters);
     return query(
       `SELECT
         driver_id,
@@ -171,7 +161,7 @@ export async function loadDataset(kind, filters = {}) {
         ROUND(SUM(distance_km) / NULLIF(SUM(diesel_litres), 0), 2) AS mileage,
         COUNT(*) FILTER (WHERE abnormal_diesel)::INT AS abnormal_diesel_trips
        FROM trip_financials
-       ${where}
+       ${where ? `${where} AND status <> 'cancelled'` : "WHERE status <> 'cancelled'"}
        GROUP BY driver_id, driver_name
        ORDER BY total_profit DESC, mileage DESC NULLS LAST`,
       values
@@ -179,19 +169,19 @@ export async function loadDataset(kind, filters = {}) {
   }
 
   if (kind === 'diesel-usage') {
-    const { where, values } = buildDateWhere('trip_date', filters, 'created_at');
+    const { where, values } = buildDateWhere('trip_date', filters);
     return query(
       `SELECT lr_number, trip_date, vehicle_no, driver_name, mine_name, factory_name,
         distance_km, diesel_litres, mileage, abnormal_diesel
        FROM trip_financials
-       ${where}
+       ${where ? `${where} AND status <> 'cancelled'` : "WHERE status <> 'cancelled'"}
        ORDER BY abnormal_diesel DESC, trip_date DESC`,
       values
     ).then((result) => result.rows);
   }
 
   if (kind === 'delivery-orders') {
-    const { where, values } = buildDateWhere('issue_date', filters, 'created_at');
+    const { where, values } = buildDateWhere('issue_date', filters);
     return query(
       `SELECT *
        FROM delivery_order_progress
@@ -202,11 +192,12 @@ export async function loadDataset(kind, filters = {}) {
   }
 
   if (kind === 'payments') {
-    const { where, values } = buildDateWhere('p.payment_date', filters, 'p.created_at');
+    const { where, values } = buildDateWhere('p.payment_date', filters);
     return query(
       `SELECT
         p.id,
         p.payment_date,
+        p.payment_type,
         p.amount,
         p.mode,
         p.reference_no,
@@ -228,7 +219,7 @@ export async function loadDataset(kind, filters = {}) {
   }
 
   if (kind === 'salary-payments') {
-    const { where, values } = buildDateWhere('p.payment_date', filters, 'p.created_at');
+    const { where, values } = buildDateWhere('p.payment_date', filters);
     return query(
       `SELECT
         p.id,
@@ -248,7 +239,7 @@ export async function loadDataset(kind, filters = {}) {
   }
 
   if (kind === 'bank-transactions') {
-    const { where, values } = buildDateWhere('t.entry_date', filters, 't.created_at');
+    const { where, values } = buildDateWhere('t.entry_date', filters);
     return query(
       `SELECT
         t.id,
@@ -302,27 +293,8 @@ export async function loadDataset(kind, filters = {}) {
   }
 
   if (kind === 'loan-installments') {
-    const { where, values } = buildDateWhere('i.due_date', filters, 'i.created_at');
-    return query(
-      `SELECT
-        i.id,
-        i.due_date,
-        i.amount,
-        i.status,
-        i.paid_on,
-        i.notes,
-        l.loan_name,
-        l.lender_name,
-        l.narration,
-        l.tally_ledger_name,
-        a.account_name
-       FROM bank_loan_installments i
-       JOIN bank_loans l ON l.id = i.loan_id
-       LEFT JOIN bank_accounts a ON a.id = l.bank_account_id
-       ${where}
-       ORDER BY i.due_date ASC, l.loan_name`,
-      values
-    ).then((result) => result.rows);
+    const { where, values } = buildDateWhere('due_date', filters);
+    return query(`SELECT id, due_date, amount, principal_part, status, paid_on, notes, loan_name, lender_name, narration, tally_ledger_name, account_name FROM loan_installment_list ${where} ORDER BY due_date, loan_name`, values).then((result) => result.rows);
   }
 
   if (kind === 'compliance-reminders') {
@@ -342,6 +314,22 @@ export async function loadDataset(kind, filters = {}) {
        FROM vehicles
        ORDER BY vehicle_no`
     ).then((result) => result.rows);
+  }
+
+  const plain = {
+    challans: ['offence_date', "SELECT c.challan_no, v.vehicle_no, c.offence_date, c.offence, c.location, c.amount, c.status, c.paid_on, c.paid_amount, c.payment_ref, d.name AS driver_name, c.recover_from_driver FROM traffic_challans c JOIN vehicles v ON v.id = c.vehicle_id LEFT JOIN drivers d ON d.id = c.driver_id"],
+    workshop: ['opened_on', 'SELECT v.vehicle_no, j.opened_on, j.closed_on, j.category, j.description, j.vendor, j.bill_no, j.odometer_km, j.parts_cost, j.labour_cost, j.total_cost, j.next_due_date FROM maintenance_jobs j JOIN vehicles v ON v.id = j.vehicle_id'],
+    invoices: ['invoice_date', "SELECT invoice_no, invoice_date, due_date, factory_name, buyer->>'gstin' AS gstin, status, gst_mode, gst_rate, taxable_amount, cgst, sgst, igst, total_amount, paid_amount, balance, payment_status FROM invoice_status"],
+    'invoice-lines': ['invoice_date', 'SELECT i.invoice_no, i.invoice_date, i.status, i.factory_name, l.line_no, l.trip_date, l.lr_number, l.vehicle_no, l.from_name, l.to_name, l.tons, l.rate_per_ton, l.amount FROM invoice_lines l JOIN invoice_status i ON i.id = l.invoice_id'],
+    'party-ledger': [null, 'SELECT factory_name, freight_billing, gst_billing, shortage_deductions, tds_deductions, payments_received, pending_balance, uninvoiced_freight, overdue_amount FROM party_ledger ORDER BY factory_name'],
+    'hire-ledger': [null, 'SELECT owner_name, owner_phone, trips, hire_total, paid, tds, deducted, balance FROM hire_ledger ORDER BY owner_name'],
+    'driver-cash': [null, 'SELECT driver_name, phone, advances_given, cash_returned, trip_spend, challan_recovery, balance FROM driver_cash WHERE advances_given <> 0 OR balance <> 0 ORDER BY driver_name']
+  }[kind];
+  if (plain) {
+    const [dateColumn, sql] = plain;
+    if (!dateColumn) return (await query(sql)).rows;
+    const { where, values } = buildDateWhere(dateColumn, filters);
+    return (await query(`${sql} ${where} ORDER BY ${dateColumn} DESC`, values)).rows;
   }
 
   throw new ApiError(400, `Unsupported export kind: ${kind}`);

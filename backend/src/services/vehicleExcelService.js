@@ -1,6 +1,8 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
+import { syncAssignments } from './driverStatus.js';
 import { ApiError } from '../utils/apiError.js';
+import { normaliseText } from '../utils/excelValues.js';
 
 const columns = [
   { header: 'vehicle_no', key: 'vehicle_no', width: 18 },
@@ -12,7 +14,7 @@ const columns = [
 ];
 
 const ownershipValues = new Set(['own', 'market']);
-const statusValues = new Set(['available', 'standby', 'on_trip', 'repair']);
+const statusValues = new Set(['available', 'standby', 'repair']);
 
 function styleSheet(sheet) {
   sheet.views = [{ state: 'frozen', ySplit: 1 }];
@@ -24,12 +26,6 @@ function styleSheet(sheet) {
     to: { row: 1, column: columns.length }
   };
   sheet.columns = columns;
-}
-
-function normaliseText(value) {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'object' && value.text) return String(value.text).trim();
-  return String(value).trim();
 }
 
 function parseBoolean(value) {
@@ -53,7 +49,7 @@ function buildSummaryRows(sheet) {
   const rows = [];
   sheet.eachRow((row, rowNumber) => {
     if (rowNumber === 1) return;
-    const vehicleNo = normaliseText(row.getCell(headerMap.get('vehicle_no')).value).toUpperCase();
+    const vehicleNo = normaliseText(row.getCell(headerMap.get('vehicle_no')).value).toUpperCase().replace(/[\s-]+/g, '');
     const ownershipText = headerMap.has('ownership') ? normaliseText(row.getCell(headerMap.get('ownership')).value).toLowerCase() : '';
     const ownerNameText = headerMap.has('owner_name') ? normaliseText(row.getCell(headerMap.get('owner_name')).value) : '';
     const chassisLast5Text = headerMap.has('chassis_last5') ? normaliseText(row.getCell(headerMap.get('chassis_last5')).value) : '';
@@ -78,11 +74,12 @@ function buildSummaryRows(sheet) {
     if (rowData.ownership && !ownershipValues.has(rowData.ownership)) {
       rowData.errors.push('ownership must be own or market');
     }
+    if (rowData.status === 'on_trip') rowData.status = null;
     if (rowData.status && !statusValues.has(rowData.status)) {
-      rowData.errors.push('status must be available, standby, on_trip, or repair');
+      rowData.errors.push('status must be available, standby or repair (on trip is set by the trip itself)');
     }
-    if (rowData.chassis_last5 && !/^\d{5}$/.test(rowData.chassis_last5)) {
-      rowData.errors.push('chassis_last5 must be exactly 5 digits');
+    if (rowData.chassis_last5 && !/^[A-Za-z0-9]{5}$/.test(rowData.chassis_last5)) {
+      rowData.errors.push('chassis_last5 must be exactly 5 characters');
     }
 
     try {
@@ -102,9 +99,12 @@ async function enrichRows(rows) {
     `SELECT id, vehicle_no, ownership, owner_name, chassis_last5, status, is_active
      FROM vehicles`
   );
-  const existingMap = new Map(existing.rows.map((row) => [row.vehicle_no.toUpperCase(), row]));
+  const existingMap = new Map(existing.rows.map((row) => [row.vehicle_no.toUpperCase().replace(/[\s-]+/g, ''), row]));
 
+  const seen = new Set();
   return rows.map((row) => {
+    if (seen.has(row.vehicle_no)) row.errors.push('this truck number appears twice in the file');
+    seen.add(row.vehicle_no);
     const existingRow = existingMap.get(row.vehicle_no);
     const action = existingRow ? 'update' : 'create';
     if (!existingRow && !row.ownership) {
@@ -114,6 +114,7 @@ async function enrichRows(rows) {
     return {
       ...row,
       action,
+      existing_id: existingRow?.id || null,
       existing: existingRow ? {
         ownership: existingRow.ownership,
         owner_name: existingRow.owner_name,
@@ -177,7 +178,7 @@ export async function buildVehicleTemplateWorkbook() {
     ['ownership', 'Required for new trucks. Blank on existing rows means keep current value.'],
     ['owner_name', 'Optional. Blank means keep current value on updates.'],
     ['chassis_last5', 'Optional. Use the last 5 chassis digits for road tax work. Blank means keep current value on updates.'],
-    ['status', 'Optional. Use available, standby, on_trip, or repair. Blank means keep current value on updates.'],
+    ['status', 'Optional. Use available, standby or repair. Blank means keep current value on updates.'],
     ['is_active', 'Optional. Use yes/no or true/false. Blank means keep current value on updates.']
   ]);
   help.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -212,8 +213,8 @@ export async function importVehiclesFromWorkbook(buffer) {
         await client.query(
           `UPDATE vehicles
            SET ownership = $1, owner_name = $2, chassis_last5 = $3, status = $4, is_active = $5
-           WHERE vehicle_no = $6`,
-          [row.final.ownership, row.final.owner_name, row.final.chassis_last5, row.final.status, row.final.is_active, row.vehicle_no]
+           WHERE id = $6`,
+          [row.final.ownership, row.final.owner_name, row.final.chassis_last5, row.final.status, row.final.is_active, row.existing_id]
         );
       } else {
         await client.query(
@@ -223,6 +224,8 @@ export async function importVehiclesFromWorkbook(buffer) {
         );
       }
     }
+    const ids = await client.query('SELECT id FROM vehicles');
+    await syncAssignments(client, { vehicleIds: ids.rows.map((r) => r.id) });
   });
 
   return {

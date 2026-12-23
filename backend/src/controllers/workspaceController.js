@@ -1,38 +1,10 @@
 import { query, withTransaction } from '../config/db.js';
+import { can, moneyFields, salaryFields } from '../config/permissions.js';
 import { ApiError } from '../utils/apiError.js';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const vehicleSource = `
-  WITH dispatch_docs AS (
-    SELECT
-      vehicle_id,
-      MIN(due_date) FILTER (WHERE document_type IN ('pollution_certificate', 'all_india_permit') AND status <> 'completed') AS next_dispatch_doc_due,
-      COUNT(*) FILTER (
-        WHERE document_type IN ('pollution_certificate', 'all_india_permit')
-          AND status <> 'completed'
-          AND due_date <= CURRENT_DATE + INTERVAL '2 days'
-      )::INT AS hard_block_count,
-      COUNT(*) FILTER (
-        WHERE document_type IN ('pollution_certificate', 'all_india_permit')
-          AND status <> 'completed'
-          AND due_date > CURRENT_DATE + INTERVAL '2 days'
-          AND due_date <= CURRENT_DATE + INTERVAL '7 days'
-      )::INT AS warning_count
-    FROM vehicle_compliance_items
-    GROUP BY vehicle_id
-  )
-  SELECT
-    v.*,
-    d.next_dispatch_doc_due,
-    CASE
-      WHEN COALESCE(d.hard_block_count, 0) > 0 THEN 'blocked'
-      WHEN COALESCE(d.warning_count, 0) > 0 THEN 'warning'
-      ELSE 'clear'
-    END AS dispatch_compliance_status
-  FROM vehicles v
-  LEFT JOIN dispatch_docs d ON d.vehicle_id = v.id
-`;
+const vehicleSource = 'SELECT * FROM vehicle_overview';
 
 export const workspaceTables = {
   trips: {
@@ -53,7 +25,8 @@ export const workspaceTables = {
       { key: 'trip_date', label: 'Date', type: 'date', editable: true, pinned: true, width: 118 },
       { key: 'lr_number', label: 'LR No.', type: 'text', editable: true, pinned: true, width: 140 },
       { key: 'vehicle_no', label: 'Vehicle', type: 'text', pinned: true, width: 120 },
-      { key: 'driver_name', label: 'Driver', type: 'text', editable: true, width: 150 },
+      { key: 'driver_name', label: 'Driver', type: 'text', width: 150 },
+      { key: 'status', label: 'Stage', type: 'text', width: 104, conditional: 'status' },
       { key: 'do_number', label: 'D.O.', type: 'text', width: 130 },
       { key: 'mine_name', label: 'Mine', type: 'text', width: 150 },
       { key: 'factory_name', label: 'Party', type: 'text', width: 150 },
@@ -63,7 +36,7 @@ export const workspaceTables = {
       { key: 'freight', label: 'Revenue', type: 'money', width: 118 },
       { key: 'total_expense', label: 'Expense', type: 'money', width: 118 },
       { key: 'profit', label: 'Profit', type: 'money', width: 118, conditional: 'profit' },
-      { key: 'return_party_name', label: 'Return Party', type: 'text', editable: true, width: 150 },
+      { key: 'return_party_name', label: 'Return Party', type: 'text', width: 150 },
       { key: 'return_from_name', label: 'Return From', type: 'text', editable: true, width: 150 },
       { key: 'return_to_name', label: 'Return To', type: 'text', editable: true, width: 150 },
       { key: 'return_weight_tons', label: 'Return Wt.', type: 'number', editable: true, width: 112 },
@@ -74,14 +47,12 @@ export const workspaceTables = {
     editable: {
       trip_date: { type: 'date', nullable: false },
       lr_number: { type: 'text', nullable: true, max: 80 },
-      driver_name: { type: 'text', nullable: false, max: 120 },
-      distance_km: { type: 'number', nullable: true, min: 0 },
-      weight_tons: { type: 'number', nullable: true, min: 0 },
+      distance_km: { type: 'number', nullable: true, min: 0.001 },
+      weight_tons: { type: 'number', nullable: true, min: 0.001 },
       rate_per_ton: { type: 'number', nullable: true, min: 0 },
-      return_party_name: { type: 'text', nullable: true, max: 160 },
       return_from_name: { type: 'text', nullable: true, max: 160 },
       return_to_name: { type: 'text', nullable: true, max: 160 },
-      return_weight_tons: { type: 'number', nullable: true, min: 0 },
+      return_weight_tons: { type: 'number', nullable: true, min: 0.001 },
       return_rate_per_ton: { type: 'number', nullable: true, min: 0 },
       return_notes: { type: 'text', nullable: true },
       notes: { type: 'text', nullable: true }
@@ -153,7 +124,7 @@ export const workspaceTables = {
       { key: 'rate_per_ton', label: 'Rate', type: 'money', editable: true, width: 100 },
       { key: 'dispatch_target_date', label: 'Target', type: 'date', editable: true, width: 118 },
       { key: 'valid_until', label: 'Valid Until', type: 'date', editable: true, width: 118 },
-      { key: 'priority', label: 'Priority', type: 'text', editable: true, width: 110 },
+      { key: 'priority', label: 'Priority', type: 'enum', options: ['low', 'normal', 'high', 'urgent'], editable: true, width: 110 },
       { key: 'tracking_status', label: 'Tracker', type: 'text', conditional: 'status', width: 118 },
       { key: 'status', label: 'Status', type: 'enum', editable: true, options: ['open', 'completed', 'cancelled'], width: 118 },
       { key: 'broker_name', label: 'Broker', type: 'text', editable: true, width: 140 },
@@ -167,7 +138,7 @@ export const workspaceTables = {
       dispatch_target_date: { type: 'date', nullable: true },
       valid_until: { type: 'date', nullable: true },
       broker_name: { type: 'text', nullable: true, max: 140 },
-      priority: { type: 'text', nullable: true, max: 40 },
+      priority: { type: 'enum', options: ['low', 'normal', 'high', 'urgent'], nullable: true },
       status: { type: 'enum', options: ['open', 'completed', 'cancelled'], nullable: false },
       notes: { type: 'text', nullable: true }
     }
@@ -189,7 +160,7 @@ export const workspaceTables = {
     columns: [
       { key: 'vehicle_no', label: 'Vehicle', type: 'text', editable: true, pinned: true, width: 130 },
       { key: 'ownership', label: 'Type', type: 'enum', editable: true, options: ['own', 'market'], pinned: true, width: 100 },
-      { key: 'status', label: 'Status', type: 'enum', editable: true, options: ['available', 'standby', 'on_trip', 'repair'], width: 118 },
+      { key: 'status', label: 'Status', type: 'text', width: 118 },
       { key: 'dispatch_compliance_status', label: 'Dispatch', type: 'text', conditional: 'dispatch', width: 112 },
       { key: 'next_dispatch_doc_due', label: 'Next Dispatch Doc', type: 'date', width: 144 },
       { key: 'owner_name', label: 'Owner', type: 'text', editable: true, width: 150 },
@@ -205,7 +176,6 @@ export const workspaceTables = {
       chassis_last5: { type: 'text', nullable: true, regex: /^\d{5}$/ },
       gps_provider: { type: 'text', nullable: true, max: 40 },
       gps_vehicle_ref: { type: 'text', nullable: true, max: 120 },
-      status: { type: 'enum', options: ['available', 'standby', 'on_trip', 'repair'], nullable: false },
       is_active: { type: 'boolean', nullable: false }
     }
   },
@@ -229,10 +199,10 @@ export const workspaceTables = {
       { key: 'license_no', label: 'License', type: 'text', editable: true, width: 150 },
       { key: 'salary', label: 'Salary', type: 'money', editable: true, width: 110 },
       { key: 'per_trip_allowance', label: 'Trip Allowance', type: 'money', editable: true, width: 134 },
-      { key: 'status', label: 'Status', type: 'enum', editable: true, options: ['available', 'on_duty', 'vacation', 'inactive'], width: 118 },
+      { key: 'status', label: 'Status', type: 'text', width: 118 },
       { key: 'current_vehicle_no', label: 'Current Truck', type: 'text', width: 132 },
-      { key: 'vacation_from', label: 'Vacation From', type: 'date', editable: true, width: 130 },
-      { key: 'vacation_to', label: 'Vacation To', type: 'date', editable: true, width: 124 },
+      { key: 'vacation_from', label: 'Leave from', type: 'date', width: 130 },
+      { key: 'vacation_to', label: 'Leave to', type: 'date', width: 124 },
       { key: 'is_active', label: 'Active', type: 'boolean', editable: true, width: 90 },
       { key: 'notes', label: 'Notes', type: 'text', editable: true, width: 220 }
     ],
@@ -242,9 +212,6 @@ export const workspaceTables = {
       license_no: { type: 'text', nullable: true, max: 80 },
       salary: { type: 'number', nullable: false, min: 0 },
       per_trip_allowance: { type: 'number', nullable: false, min: 0 },
-      status: { type: 'enum', options: ['available', 'on_duty', 'vacation', 'inactive'], nullable: false },
-      vacation_from: { type: 'date', nullable: true },
-      vacation_to: { type: 'date', nullable: true },
       notes: { type: 'text', nullable: true },
       is_active: { type: 'boolean', nullable: false }
     }
@@ -264,17 +231,15 @@ export const workspaceTables = {
     dateColumn: 'payment_date',
     searchColumns: ['driver_name', 'driver_phone', 'reference_no', 'narration', 'notes'],
     columns: [
-      { key: 'payment_date', label: 'Date', type: 'date', editable: true, pinned: true, width: 118 },
+      { key: 'payment_date', label: 'Date', type: 'date', pinned: true, width: 118 },
       { key: 'driver_name', label: 'Driver', type: 'text', pinned: true, width: 160 },
       { key: 'driver_salary', label: 'Salary Set', type: 'money', width: 116 },
-      { key: 'amount', label: 'Paid', type: 'money', editable: true, width: 112 },
+      { key: 'amount', label: 'Paid', type: 'money', width: 112 },
       { key: 'reference_no', label: 'Reference', type: 'text', editable: true, width: 140 },
       { key: 'narration', label: 'Narration', type: 'text', editable: true, width: 260 },
       { key: 'notes', label: 'Notes', type: 'text', editable: true, width: 220 }
     ],
     editable: {
-      payment_date: { type: 'date', nullable: false },
-      amount: { type: 'number', nullable: false, min: 0.01 },
       reference_no: { type: 'text', nullable: true, max: 120 },
       narration: { type: 'text', nullable: false },
       notes: { type: 'text', nullable: true }
@@ -299,14 +264,15 @@ export const workspaceTables = {
     searchColumns: ['factory_name', 'do_number', 'bank_account_name', 'mode', 'reference_no', 'narration', 'notes', 'payment_type'],
     quickFilters: {
       receipts: { label: 'Receipts', clause: "payment_type = 'receipt'" },
+      tds: { label: 'TDS', clause: "payment_type = 'tds'" },
       shortage: { label: 'Shortage', clause: "payment_type = 'shortage_deduction'" }
     },
     columns: [
-      { key: 'payment_date', label: 'Date', type: 'date', editable: true, pinned: true, width: 118 },
+      { key: 'payment_date', label: 'Date', type: 'date', pinned: true, width: 118 },
       { key: 'factory_name', label: 'Party', type: 'text', pinned: true, width: 170 },
       { key: 'do_number', label: 'D.O.', type: 'text', width: 130 },
-      { key: 'payment_type', label: 'Type', type: 'enum', editable: true, options: ['receipt', 'shortage_deduction'], width: 142 },
-      { key: 'amount', label: 'Amount', type: 'money', editable: true, width: 116 },
+      { key: 'payment_type', label: 'Type', type: 'text', width: 142 },
+      { key: 'amount', label: 'Amount', type: 'money', width: 116 },
       { key: 'mode', label: 'Mode', type: 'text', editable: true, width: 100 },
       { key: 'bank_account_name', label: 'Bank', type: 'text', width: 150 },
       { key: 'reference_no', label: 'Reference', type: 'text', editable: true, width: 140 },
@@ -314,9 +280,6 @@ export const workspaceTables = {
       { key: 'notes', label: 'Notes', type: 'text', editable: true, width: 220 }
     ],
     editable: {
-      payment_date: { type: 'date', nullable: false },
-      payment_type: { type: 'enum', options: ['receipt', 'shortage_deduction'], nullable: false },
-      amount: { type: 'number', nullable: false, min: 0.01 },
       mode: { type: 'text', nullable: false, max: 40 },
       reference_no: { type: 'text', nullable: true, max: 120 },
       narration: { type: 'text', nullable: true, max: 240 },
@@ -392,7 +355,7 @@ export const workspaceTables = {
       { key: 'provider_name', label: 'Provider', type: 'text', editable: true, width: 150 },
       { key: 'issue_date', label: 'Issue Date', type: 'date', editable: true, width: 118 },
       { key: 'reminder_days', label: 'Reminder Days', type: 'number', editable: true, width: 130 },
-      { key: 'status', label: 'Status', type: 'enum', editable: true, options: ['active', 'completed', 'expired'], width: 118 },
+      { key: 'status', label: 'Status', type: 'enum', editable: true, options: ['active', 'completed'], width: 118 },
       { key: 'notes', label: 'Notes', type: 'text', editable: true, width: 220 }
     ],
     editable: {
@@ -401,11 +364,38 @@ export const workspaceTables = {
       issue_date: { type: 'date', nullable: true },
       due_date: { type: 'date', nullable: false },
       reminder_days: { type: 'number', nullable: false, min: 0 },
-      status: { type: 'enum', options: ['active', 'completed', 'expired'], nullable: false },
+      status: { type: 'enum', options: ['active', 'completed'], nullable: false },
       notes: { type: 'text', nullable: true }
     }
   }
 };
+
+const sheetPermission = { payments: 'money.view', banking: 'bank.view', salary: 'salary.view' };
+const writePermission = {
+  trips: 'trips.write', trip_costs: 'trips.write', delivery_orders: 'orders.write', vehicles: 'fleet.write', compliance: 'fleet.write', drivers: 'drivers.write',
+  salary: 'salary.write', payments: 'billing.write', banking: 'bank.write'
+};
+const canOpen = (user, key) => can(user, sheetPermission[key] || 'ops.view');
+
+/** The sheet as this user may see it: hidden columns are gone, not just blanked. */
+export function configFor(user, key) {
+  const config = getTableConfig(key);
+  if (!canOpen(user, key)) throw new ApiError(403, 'Your login is not allowed to open this sheet');
+  const hidden = new Set([...(can(user, 'money.view') ? [] : moneyFields), ...(can(user, 'salary.view') ? [] : salaryFields)]);
+  const mayEdit = can(user, 'sheet.edit') && can(user, writePermission[key]);
+  const editable = mayEdit ? Object.fromEntries(Object.entries(config.editable).filter(([field]) => !hidden.has(field))) : {};
+  const columns = config.columns.filter((c) => !hidden.has(c.key)).map((c) => ({ ...c, editable: Boolean(editable[c.key]) }));
+  const quickFilters = Object.fromEntries(Object.entries(config.quickFilters || {}).filter(([name]) => !(name === 'high_cost' && hidden.size)));
+  return { ...config, columns, editable, quickFilters };
+}
+const visibleRow = (config, row) => row && Object.fromEntries(['id', ...config.columns.map((c) => c.key)].map((key) => [key, row[key]]));
+
+/** Bank lines that belong to another record or a statement must keep their amount. */
+export async function assertCellIsFree(client, config, id, field) {
+  if (config.key !== 'banking' || !['amount', 'direction', 'entry_date'].includes(field)) return;
+  const row = (await client.query('SELECT link_kind, matched_at FROM bank_transactions WHERE id = $1', [id])).rows[0];
+  if (row?.link_kind || row?.matched_at) throw new ApiError(409, 'This entry comes from a payment or a bank statement, so its amount and date cannot be edited here');
+}
 
 export function getTableConfig(key) {
   const config = workspaceTables[key];
@@ -599,15 +589,16 @@ async function updateExpenseByTrip(client, rowId, field, value) {
 
 function toCsvValue(value) {
   if (value === null || value === undefined) return '';
-  const text = String(value);
+  let text = String(value);
+  if (/^[=+\-@\t]/.test(text) && Number.isNaN(Number(text))) text = `'${text}`;
   if (/[",\n\r]/.test(text)) return `"${text.replaceAll('"', '""')}"`;
   return text;
 }
 
-export async function listWorkspaceTables(_req, res, next) {
+export async function listWorkspaceTables(req, res, next) {
   try {
     res.json({
-      tables: Object.values(workspaceTables).map(publicConfig),
+      tables: Object.keys(workspaceTables).filter((key) => canOpen(req.user, key)).map((key) => publicConfig(configFor(req.user, key))),
       modes: [
         { key: 'dashboard', label: 'Modern Dashboard', description: 'Executive command center and live exceptions.' },
         { key: 'spreadsheet', label: 'Spreadsheet Mode', description: 'Excel-like power-user operations on PostgreSQL data.' }
@@ -620,10 +611,10 @@ export async function listWorkspaceTables(_req, res, next) {
 
 export async function listWorkspaceRows(req, res, next) {
   try {
-    const config = getTableConfig(req.params.tableKey);
+    const config = configFor(req.user, req.params.tableKey);
     const built = buildListQuery(config, req.query);
     const result = await query(built.sql, built.values);
-    const rows = result.rows.map(({ __total_count, ...row }) => row);
+    const rows = result.rows.map((row) => visibleRow(config, row));
     const total = Number(result.rows[0]?.__total_count || 0);
     res.json({
       table: publicConfig(config),
@@ -640,7 +631,7 @@ export async function listWorkspaceRows(req, res, next) {
 
 export async function exportWorkspaceRows(req, res, next) {
   try {
-    const config = getTableConfig(req.params.tableKey);
+    const config = configFor(req.user, req.params.tableKey);
     const built = buildListQuery(config, req.query, { exportMode: true });
     const result = await query(built.sql, built.values);
     const requestedColumns = String(req.query.columns || '')
@@ -658,7 +649,7 @@ export async function exportWorkspaceRows(req, res, next) {
     ];
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${config.key}-workspace.csv"`);
-    res.send(lines.join('\n'));
+    res.send(`\ufeff${lines.join('\n')}`);
   } catch (error) {
     next(error);
   }
@@ -666,7 +657,7 @@ export async function exportWorkspaceRows(req, res, next) {
 
 export async function updateWorkspaceCell(req, res, next) {
   try {
-    const config = getTableConfig(req.params.tableKey);
+    const config = configFor(req.user, req.params.tableKey);
     const { id } = req.params;
     const { field, value } = req.body;
     if (!uuidPattern.test(id)) throw new ApiError(400, 'Invalid row id');
@@ -678,6 +669,7 @@ export async function updateWorkspaceCell(req, res, next) {
       const before = await fetchWorkspaceRow(client, config, id);
       if (!before) throw new ApiError(404, 'Workspace row not found');
 
+      await assertCellIsFree(client, config, id, field);
       if (config.updateMode === 'expenseByTrip') {
         await updateExpenseByTrip(client, id, field, normalized);
       } else {
@@ -688,7 +680,7 @@ export async function updateWorkspaceCell(req, res, next) {
       const after = await fetchWorkspaceRow(client, config, id);
       return after;
     });
-    res.json({ row: result });
+    res.json({ row: visibleRow(config, result) });
   } catch (error) {
     next(error);
   }
@@ -696,7 +688,7 @@ export async function updateWorkspaceCell(req, res, next) {
 
 export async function getWorkspaceHistory(req, res, next) {
   try {
-    const config = getTableConfig(req.params.tableKey);
+    const config = configFor(req.user, req.params.tableKey);
     if (!uuidPattern.test(req.params.id)) throw new ApiError(400, 'Invalid row id');
     const result = await query(
       `SELECT a.*, u.name AS edited_by_name
@@ -707,7 +699,8 @@ export async function getWorkspaceHistory(req, res, next) {
        LIMIT 80`,
       [config.key, req.params.id]
     );
-    res.json(result.rows);
+    const shown = new Set(config.columns.map((c) => c.key));
+    res.json(result.rows.filter((r) => shown.has(r.field_name)));
   } catch (error) {
     next(error);
   }
@@ -715,7 +708,7 @@ export async function getWorkspaceHistory(req, res, next) {
 
 export async function listWorkspaceViews(req, res, next) {
   try {
-    const config = getTableConfig(req.params.tableKey);
+    const config = configFor(req.user, req.params.tableKey);
     const result = await query(
       `SELECT *
        FROM workspace_saved_views
@@ -731,7 +724,7 @@ export async function listWorkspaceViews(req, res, next) {
 
 export async function saveWorkspaceView(req, res, next) {
   try {
-    const config = getTableConfig(req.params.tableKey);
+    const config = configFor(req.user, req.params.tableKey);
     const name = String(req.body.name || '').trim();
     if (name.length < 2) throw new ApiError(400, 'View name is required');
     const viewConfig = req.body.view_config && typeof req.body.view_config === 'object'
@@ -772,108 +765,6 @@ export async function deleteWorkspaceView(req, res, next) {
     );
     if (!result.rows[0]) throw new ApiError(404, 'Saved view not found');
     res.json({ message: 'View removed', view: result.rows[0] });
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function getWorkspaceInsights(_req, res, next) {
-  try {
-    const result = await query(`
-      SELECT
-        (SELECT COUNT(*)::INT FROM delivery_order_progress WHERE tracking_status IN ('behind', 'expired')) AS delivery_pressure,
-        (SELECT COUNT(*)::INT FROM compliance_reminders WHERE reminder_state IN ('overdue', 'due_soon')) AS document_pressure,
-        (SELECT COUNT(*)::INT FROM trip_financials WHERE abnormal_diesel = TRUE) AS diesel_flags,
-        (SELECT COUNT(*)::INT FROM trip_halt_logs WHERE ended_at IS NULL) AS active_halts,
-        (SELECT ROUND(AVG(total_expense / NULLIF(weight_tons, 0)), 2) FROM trip_financials WHERE weight_tons > 0) AS avg_cost_per_ton,
-        (SELECT ROUND(AVG(freight / NULLIF(distance_km, 0)), 2) FROM trip_financials WHERE distance_km > 0) AS avg_earning_per_km
-    `);
-    res.json(result.rows[0]);
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function getSheetsStatus(_req, res, next) {
-  try {
-    const jobs = await query(
-      `SELECT id, name, table_key, sheet_name_pattern, folder_name, sync_mode, is_active, last_status, last_run_at, next_run_at
-       FROM google_sheet_sync_jobs
-       ORDER BY created_at DESC
-       LIMIT 50`
-    );
-    res.json({
-      connected: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_REDIRECT_URI),
-      mode: 'postgres_source_of_truth',
-      note: 'Google Sheets sync is configured as an export/collaboration layer. It never replaces PostgreSQL.',
-      requiredEnv: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI'],
-      jobs: jobs.rows
-    });
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function createSheetSyncJob(req, res, next) {
-  try {
-    const config = getTableConfig(req.body.table_key);
-    const name = String(req.body.name || '').trim();
-    if (name.length < 2) throw new ApiError(400, 'Job name is required');
-    const sheetNamePattern = String(req.body.sheet_name_pattern || `${config.label} - {{date}}`).trim();
-    const result = await query(
-      `INSERT INTO google_sheet_sync_jobs (
-        name, table_key, sheet_name_pattern, folder_name, schedule_label, sync_mode, view_config, is_active, created_by
-       )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-       RETURNING *`,
-      [
-        name,
-        config.key,
-        sheetNamePattern,
-        req.body.folder_name || null,
-        req.body.schedule_label || null,
-        req.body.sync_mode || 'export_only',
-        req.body.view_config || {},
-        Boolean(req.body.is_active) && Boolean(process.env.GOOGLE_CLIENT_ID),
-        req.user.id
-      ]
-    );
-    res.status(201).json(result.rows[0]);
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function getAutomationBlueprint(_req, res, next) {
-  try {
-    const rules = await query(
-      `SELECT id, name, trigger_key, conditions, actions, is_active, created_at, updated_at
-       FROM automation_rules
-       ORDER BY created_at DESC
-       LIMIT 50`
-    );
-    res.json({
-      triggers: [
-        'trip.created',
-        'trip.delayed',
-        'vehicle.dispatch_blocked',
-        'payment.overdue',
-        'diesel.abnormal',
-        'document.expiring',
-        'driver.absent',
-        'gps.offline'
-      ],
-      actions: [
-        'notify.manager',
-        'create.task',
-        'export.google_sheet',
-        'send.email',
-        'send.webhook',
-        'generate.report'
-      ],
-      externalActionsRequireCredentials: ['send.whatsapp', 'send.sms', 'export.google_sheet'],
-      rules: rules.rows
-    });
   } catch (error) {
     next(error);
   }

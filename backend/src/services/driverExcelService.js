@@ -1,7 +1,9 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
-import { appendDriverStatusHistory, todayDate } from './driverStatusService.js';
+import { today } from '../config/env.js';
+import { recordDriverStatus, syncAssignments } from './driverStatus.js';
 import { ApiError } from '../utils/apiError.js';
+import { normaliseText, parseDateText } from '../utils/excelValues.js';
 
 const columns = [
   { header: 'name', key: 'name', width: 24 },
@@ -30,17 +32,10 @@ function styleSheet(sheet) {
   };
 }
 
-function normaliseText(value) {
-  if (value === null || value === undefined) return '';
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  if (typeof value === 'object' && value.text) return String(value.text).trim();
-  return String(value).trim();
-}
-
 function parseMoney(value) {
   const text = normaliseText(value);
   if (!text) return null;
-  const number = Number(text);
+  const number = Number(text.replaceAll(',', ''));
   if (!Number.isFinite(number) || number < 0) throw new Error('must be a non-negative number');
   return number;
 }
@@ -51,13 +46,6 @@ function parseBoolean(value) {
   if (['yes', 'true', '1', 'active'].includes(text)) return true;
   if (['no', 'false', '0', 'inactive'].includes(text)) return false;
   throw new Error('is_active must be yes/no or true/false');
-}
-
-function parseDateText(value) {
-  const text = normaliseText(value);
-  if (!text) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('date must use yyyy-mm-dd');
-  return text;
 }
 
 function readRows(sheet) {
@@ -258,9 +246,9 @@ export async function buildDriverTemplateWorkbook() {
     ['phone', 'Optional. Blank means keep current value on updates.'],
     ['license_no', 'Optional but recommended. Blank means keep current value on updates.'],
     ['salary', 'Optional. Blank means keep current value on updates.'],
-    ['status', 'Optional. Use available, on_duty, vacation, or inactive. Blank means keep current value on updates.'],
+    ['status', 'Optional. Use available, vacation, or inactive. on_duty is set by the trip. Blank means keep current value on updates.'],
     ['current_vehicle_no', 'Optional. Must match an existing vehicle_no. Blank means keep current assignment on updates.'],
-    ['vacation_from / vacation_to', 'Only needed for vacation rows. Blank means keep current values on updates. Use yyyy-mm-dd.'],
+    ['vacation_from / vacation_to', 'Only needed for vacation rows. Blank means keep current values on updates. Dates like 23/12/2026 or 2026-12-23.'],
     ['notes', 'Optional. Blank means keep current value on updates.'],
     ['is_active', 'Optional. Use yes/no or true/false. Blank means keep current value on updates.']
   ]);
@@ -317,10 +305,10 @@ export async function importDriversFromWorkbook(buffer) {
             existingId
           ]
         );
-        await appendDriverStatusHistory(client, {
+        await recordDriverStatus(client, {
           driverId: existingId,
           status: row.final.status,
-          startDate: row.final.status === 'vacation' ? (row.final.vacation_from || todayDate()) : todayDate(),
+          startDate: row.final.status === 'vacation' ? (row.final.vacation_from || today()) : today(),
           endDate: row.final.status === 'vacation' ? row.final.vacation_to : null,
           notes: row.final.notes
         });
@@ -345,15 +333,17 @@ export async function importDriversFromWorkbook(buffer) {
             row.final.is_active
           ]
         );
-        await appendDriverStatusHistory(client, {
+        await recordDriverStatus(client, {
           driverId: created.rows[0].id,
           status: row.final.status,
-          startDate: row.final.status === 'vacation' ? (row.final.vacation_from || todayDate()) : todayDate(),
+          startDate: row.final.status === 'vacation' ? (row.final.vacation_from || today()) : today(),
           endDate: row.final.status === 'vacation' ? row.final.vacation_to : null,
           notes: row.final.notes
         });
       }
     }
+    const ids = await client.query('SELECT id FROM drivers');
+    await syncAssignments(client, { driverIds: ids.rows.map((r) => r.id) });
   });
 
   return {

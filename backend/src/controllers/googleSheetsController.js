@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { query, withTransaction } from '../config/db.js';
 import {
+  assertCellIsFree,
   getTableConfig,
   normalizeWorkspaceValue,
   publicConfig
@@ -80,12 +81,22 @@ function editableColumns(config) {
   return visibleColumns(config).filter((column) => editable[column.key]);
 }
 
-function checksumForRow(config, row) {
-  const payload = {};
-  for (const column of editableColumns(config)) {
-    payload[column.key] = row[column.key] ?? null;
+/** One spelling per value, so 30.000 in the database and 30 in the sheet count as equal. */
+function canonical(config, row) {
+  const out = {};
+  for (const [field, rule] of Object.entries(config.editable || {})) {
+    const value = row[field] ?? null;
+    try {
+      out[field] = normalizeWorkspaceValue(rule, value);
+    } catch {
+      out[field] = value;
+    }
   }
-  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+  return out;
+}
+
+function checksumForRow(config, row) {
+  return crypto.createHash('sha256').update(JSON.stringify(canonical(config, row))).digest('hex');
 }
 
 function sheetTitleFor(config) {
@@ -110,7 +121,9 @@ function rowToSheetValues(config, row) {
   const checksum = checksumForRow(config, row);
   const version = rowVersion(row);
   return [
-    ...visibleColumns(config).map((column) => formatSheetValue(row[column.key])),
+    ...visibleColumns(config).map((column) => (
+      ['number', 'money'].includes(column.type) && row[column.key] !== null && row[column.key] !== undefined && row[column.key] !== '' ? Number(row[column.key]) : formatSheetValue(row[column.key])
+    )),
     row.id,
     'synced',
     version,
@@ -428,7 +441,7 @@ async function pushConnectedSheetData(client, accessToken, connected, req) {
   const values = [headers, ...rows.map((row) => rowToSheetValues(config, row))];
   const range = `${sheetNameLiteral(connected.sheet_title)}!A1`;
 
-  await googleRequest(accessToken, `${GOOGLE_SHEETS_URL}/${connected.spreadsheet_id}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`, {
+  await googleRequest(accessToken, `${GOOGLE_SHEETS_URL}/${connected.spreadsheet_id}/values/${encodeURIComponent(range)}?valueInputOption=RAW`, {
     method: 'PUT',
     body: JSON.stringify({ values })
   });
@@ -634,7 +647,9 @@ async function buildSyncPreview(connected) {
     }
 
     const appHash = checksumForRow(config, appRow);
-    const sheetHash = crypto.createHash('sha256').update(JSON.stringify(validation.normalized)).digest('hex');
+    const appValues = canonical(config, appRow);
+    const sheetValues = canonical(config, { ...appRow, ...validation.normalized });
+    const sheetHash = checksumForRow(config, { ...appRow, ...validation.normalized });
     const baseHash = String(sheetRow.__tms_checksum || '').trim();
     const sheetChanged = sheetHash !== appHash;
     const appChangedSinceLastSync = baseHash && baseHash !== appHash;
@@ -661,7 +676,7 @@ async function buildSyncPreview(connected) {
       rowNumber: sheetRow.__sheetRowNumber,
       recordId,
       changes: Object.fromEntries(
-        Object.entries(validation.normalized).filter(([field, value]) => String(appRow[field] ?? '') !== String(value ?? ''))
+        Object.entries(sheetValues).filter(([field, value]) => appValues[field] !== value)
       ),
       warnings
     });
@@ -704,6 +719,7 @@ async function buildSyncPreview(connected) {
 async function updateStandardRowFromSheet(client, config, rowId, changes, userId) {
   for (const [field, value] of Object.entries(changes)) {
     if (!config.editable?.[field]) continue;
+    await assertCellIsFree(client, config, rowId, field);
     const before = await client.query(`SELECT ${field} FROM ${config.baseTable} WHERE id = $1`, [rowId]);
     const updatedAtSql = config.hasUpdatedAt === false ? '' : ', updated_at = NOW()';
     await client.query(

@@ -1,0 +1,160 @@
+import { randomUUID } from 'node:crypto';
+import { postBankEntry, removeBankEntry } from './bankLinks.js';
+import { ApiError } from '../utils/apiError.js';
+
+const round = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+/** Indian financial year of a date, as '26-27'. */
+export function financialYear(date) {
+  const [year, month] = date.split('-').map(Number);
+  const start = month >= 4 ? year : year - 1;
+  return `${String(start).slice(2)}-${String(start + 1).slice(2)}`;
+}
+
+/** Sets every unused rupee a party has paid against its oldest unpaid invoices. */
+export async function settleOldestFirst(client, factoryId) {
+  await client.query('SELECT id FROM factories WHERE id = $1 FOR UPDATE', [factoryId]);
+  const credits = (await client.query(
+    `SELECT p.id, p.amount - COALESCE((SELECT SUM(amount) FROM payment_invoice_allocations WHERE payment_id = p.id), 0) AS free
+     FROM payments p WHERE p.factory_id = $1 ORDER BY p.payment_date, p.created_at, p.id`, [factoryId])).rows.map((r) => ({ id: r.id, free: round(r.free) })).filter((r) => r.free > 0);
+  const invoices = (await client.query(
+    "SELECT id, balance FROM invoice_status WHERE factory_id = $1 AND status = 'issued' AND balance > 0 ORDER BY invoice_date, seq", [factoryId])).rows;
+  for (const invoice of invoices) {
+    let due = round(invoice.balance);
+    while (due > 0 && credits.length) {
+      const credit = credits[0];
+      const amount = Math.min(due, credit.free);
+      await client.query(
+        'INSERT INTO payment_invoice_allocations (payment_id, invoice_id, amount) VALUES ($1,$2,$3) ON CONFLICT (payment_id, invoice_id) DO UPDATE SET amount = payment_invoice_allocations.amount + EXCLUDED.amount',
+        [credit.id, invoice.id, amount]
+      );
+      due = round(due - amount);
+      credit.free = round(credit.free - amount);
+      if (credit.free <= 0) credits.shift();
+    }
+    if (!credits.length) break;
+  }
+}
+
+export async function recordReceipt(client, input, userId) {
+  let factoryId = input.factory_id;
+  if (input.delivery_order_id) {
+    const order = (await client.query('SELECT factory_id FROM delivery_orders WHERE id = $1', [input.delivery_order_id])).rows[0];
+    if (!order) throw new ApiError(400, 'That delivery order was not found');
+    if (factoryId && order.factory_id && factoryId !== order.factory_id) throw new ApiError(400, 'That D.O. belongs to a different party');
+    factoryId = factoryId || order.factory_id;
+  }
+  const party = factoryId && (await client.query('SELECT id, name FROM factories WHERE id = $1 FOR UPDATE', [factoryId])).rows[0];
+  if (!party) throw new ApiError(400, 'Choose the party that paid');
+  const parts = [['receipt', input.amount], ['tds', input.tds_amount], ['shortage_deduction', input.shortage_amount]].filter(([, amount]) => Number(amount) > 0);
+  if (!parts.length) throw new ApiError(400, 'Enter the amount received');
+
+  const group = randomUUID();
+  const rows = [];
+  for (const [type, amount] of parts) {
+    rows.push((await client.query(
+      `INSERT INTO payments (factory_id, delivery_order_id, bank_account_id, payment_date, amount, mode, reference_no, narration, notes, created_by, payment_type, group_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+      [party.id, input.delivery_order_id || null, type === 'receipt' ? input.bank_account_id || null : null, input.payment_date, amount,
+        type === 'receipt' ? input.mode || 'bank' : type, type === 'receipt' ? input.reference_no || null : null, input.narration || null, input.notes || null, userId, type, group])).rows[0]);
+  }
+  const receipt = rows.find((r) => r.payment_type === 'receipt');
+  if (receipt) {
+    await postBankEntry(client, {
+      kind: 'payment', id: receipt.id, accountId: receipt.bank_account_id, date: receipt.payment_date, direction: 'credit', amount: receipt.amount,
+      narration: receipt.narration || `Received from ${party.name}`, reference: receipt.reference_no, userId
+    });
+  }
+
+  // Invoices the user ticked come first; whatever is left settles the oldest.
+  const pool = rows.map((r) => ({ id: r.id, free: round(r.amount) }));
+  for (const wanted of input.allocations || []) {
+    const invoice = (await client.query('SELECT invoice_no, factory_id, status, balance FROM invoice_status WHERE id = $1', [wanted.invoice_id])).rows[0];
+    if (!invoice || invoice.factory_id !== party.id || invoice.status !== 'issued') throw new ApiError(400, 'One of the invoices does not belong to this party');
+    let left = round(wanted.amount);
+    if (left > round(invoice.balance)) throw new ApiError(400, `Invoice ${invoice.invoice_no} has only ${invoice.balance} left to pay`);
+    for (const credit of pool) {
+      const amount = Math.min(left, credit.free);
+      if (amount <= 0) continue;
+      await client.query('INSERT INTO payment_invoice_allocations (payment_id, invoice_id, amount) VALUES ($1,$2,$3)', [credit.id, wanted.invoice_id, amount]);
+      credit.free = round(credit.free - amount);
+      left = round(left - amount);
+    }
+    if (left > 0) throw new ApiError(400, 'The amounts set against invoices are more than the payment');
+  }
+  await settleOldestFirst(client, party.id);
+  return receipt || rows[0];
+}
+
+export async function deleteReceipt(client, id) {
+  const payment = (await client.query('SELECT * FROM payments WHERE id = $1', [id])).rows[0];
+  if (!payment) throw new ApiError(404, 'Payment not found');
+  const rows = payment.group_id ? (await client.query('SELECT id FROM payments WHERE group_id = $1', [payment.group_id])).rows : [payment];
+  for (const row of rows) {
+    await removeBankEntry(client, 'payment', row.id);
+    await client.query('DELETE FROM payments WHERE id = $1', [row.id]);
+  }
+  await settleOldestFirst(client, payment.factory_id);
+  return { message: rows.length > 1 ? 'Payment and its deductions deleted' : 'Payment deleted' };
+}
+
+export async function createInvoice(client, input, userId) {
+  const company = (await client.query('SELECT * FROM company_settings')).rows[0];
+  const party = (await client.query('SELECT * FROM factories WHERE id = $1', [input.factory_id])).rows[0];
+  if (!party) throw new ApiError(400, 'Choose a party');
+  await client.query('SELECT pg_advisory_xact_lock(724504)');
+
+  const wanted = new Set(input.legs.map((l) => `${l.trip_id}:${l.leg}`));
+  const legs = (await client.query(
+    `SELECT b.* FROM billable_legs b WHERE b.factory_id = $1 AND b.trip_id = ANY($2::uuid[])
+       AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.trip_id = b.trip_id AND l.leg = b.leg AND l.is_active)
+     ORDER BY b.trip_date, b.lr_number, b.leg`, [party.id, input.legs.map((l) => l.trip_id)])).rows.filter((l) => wanted.has(`${l.trip_id}:${l.leg}`));
+  if (legs.length !== wanted.size) throw new ApiError(409, 'Some of these trips are already billed or have changed. Refresh and choose again.');
+  const lastTrip = legs.reduce((max, l) => (l.trip_date > max ? l.trip_date : max), '');
+  if (input.invoice_date < lastTrip) throw new ApiError(400, 'The invoice date is before one of its trips');
+
+  const mode = input.gst_mode || company.gst_mode;
+  const rate = mode === 'none' ? 0 : Number(input.gst_rate ?? company.gst_rate);
+  const sellerState = company.gstin?.slice(0, 2) || company.state_code;
+  const buyerState = party.gstin?.slice(0, 2) || party.state_code;
+  if (mode === 'forward') {
+    if (!company.gstin) throw new ApiError(400, 'Add your GSTIN in Settings before charging GST');
+    if (!buyerState) throw new ApiError(400, `Add a GSTIN or state code for ${party.name}, so the right GST is charged`);
+  }
+  const taxable = round(legs.reduce((sum, l) => sum + Number(l.amount), 0));
+  const charged = mode === 'forward';
+  const local = sellerState === buyerState;
+  const half = charged && local ? round(taxable * rate / 200) : 0;
+  const igst = charged && !local ? round(taxable * rate / 100) : 0;
+
+  const fy = financialYear(input.invoice_date);
+  const seq = (await client.query('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM invoices WHERE fy = $1', [fy])).rows[0].n;
+  const invoiceNo = `${company.invoice_prefix}/${fy}/${String(seq).padStart(4, '0')}`;
+  const days = input.credit_days ?? party.credit_days ?? company.credit_days;
+  const seller = {
+    name: company.company_name, address: company.address, phone: company.phone, email: company.email, gstin: company.gstin, pan: company.pan,
+    state_code: sellerState, sac_code: company.sac_code, footer: company.invoice_footer
+  };
+  const buyer = { name: party.name, address: party.address, phone: party.phone, gstin: party.gstin, state_code: buyerState };
+  const invoice = (await client.query(
+    `INSERT INTO invoices (invoice_no, fy, seq, factory_id, invoice_date, due_date, gst_mode, gst_rate, taxable_amount, cgst, sgst, igst, total_amount, seller, buyer, notes, created_by)
+     VALUES ($1,$2,$3,$4,$5,$5::date + $6::int,$7,$8,$9,$10,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+    [invoiceNo, fy, seq, party.id, input.invoice_date, days, mode, rate, taxable, half, igst, round(taxable + half * 2 + igst), seller, buyer, input.notes || null, userId])).rows[0];
+  for (const [index, l] of legs.entries()) {
+    await client.query(
+      `INSERT INTO invoice_lines (invoice_id, trip_id, leg, line_no, trip_date, lr_number, vehicle_no, from_name, to_name, tons, rate_per_ton, amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [invoice.id, l.trip_id, l.leg, index + 1, l.trip_date, l.lr_number, l.vehicle_no, l.from_name, l.to_name, l.tons, l.rate_per_ton, l.amount]);
+  }
+  await settleOldestFirst(client, party.id);
+  return invoice;
+}
+
+export async function cancelInvoice(client, id, reason) {
+  const row = (await client.query("UPDATE invoices SET status = 'cancelled', cancel_reason = $1 WHERE id = $2 AND status = 'issued' RETURNING *", [reason, id])).rows[0];
+  if (!row) throw new ApiError(409, 'That invoice is already cancelled');
+  await client.query('UPDATE invoice_lines SET is_active = FALSE WHERE invoice_id = $1', [id]);
+  await client.query('DELETE FROM payment_invoice_allocations WHERE invoice_id = $1', [id]);
+  await settleOldestFirst(client, row.factory_id);
+  return row;
+}

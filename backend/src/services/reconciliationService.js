@@ -1,13 +1,8 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
-
-function normaliseText(value) {
-  if (value === null || value === undefined) return '';
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  if (typeof value === 'object' && value.text) return String(value.text).trim();
-  return String(value).trim();
-}
+import { normaliseText, parseDateText } from '../utils/excelValues.js';
+import { settleOldestFirst } from './billingService.js';
 
 function parseNumber(value) {
   const text = normaliseText(value);
@@ -44,7 +39,9 @@ async function readReconciliationRows(buffer) {
 
     const lrNumber = normaliseText(getCell(row, headerMap, ['lr_number', 'lr']));
     const vehicleNo = normaliseText(getCell(row, headerMap, ['vehicle_no', 'vehicle_reg', 'truck_no'])).toUpperCase();
-    const tripDate = normaliseText(getCell(row, headerMap, ['trip_date', 'date']));
+    const errors = [];
+    let tripDate = null;
+    try { tripDate = parseDateText(getCell(row, headerMap, ['trip_date', 'date'])); } catch (error) { errors.push(`trip_date ${error.message}`); }
     const factoryWeightTons = parseNumber(getCell(row, headerMap, ['factory_weight_tons', 'received_weight_tons']));
     const factoryReference = normaliseText(getCell(row, headerMap, ['factory_reference', 'reference_no', 'weighment_no']));
     const notes = normaliseText(getCell(row, headerMap, ['notes', 'narration']));
@@ -59,7 +56,7 @@ async function readReconciliationRows(buffer) {
       factory_weight_tons: factoryWeightTons,
       factory_reference: factoryReference || null,
       notes: notes || null,
-      errors: [],
+      errors,
       warnings: []
     });
   });
@@ -80,7 +77,7 @@ async function enrichRows(rows) {
       ? query(
         `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton
          FROM trip_financials
-         WHERE lr_number = ANY($1::text[])`,
+         WHERE status <> 'cancelled' AND lr_number = ANY($1::text[])`,
         [lrNumbers]
       )
       : Promise.resolve({ rows: [] }),
@@ -88,7 +85,7 @@ async function enrichRows(rows) {
       ? query(
         `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton
          FROM trip_financials
-         WHERE (vehicle_no, trip_date) IN (${vehicleDates.map((_, index) => `($${index * 2 + 1}, $${index * 2 + 2}::date)`).join(', ')})`,
+         WHERE status <> 'cancelled' AND (vehicle_no, trip_date) IN (${vehicleDates.map((_, index) => `($${index * 2 + 1}, $${index * 2 + 2}::date)`).join(', ')})`,
         vehicleDates.flatMap((row) => [row.vehicle_no, row.trip_date])
       )
       : Promise.resolve({ rows: [] }),
@@ -125,7 +122,7 @@ async function enrichRows(rows) {
     const shortageTons = trip && row.factory_weight_tons !== null
       ? Math.max(tripWeight - row.factory_weight_tons, 0)
       : 0;
-    const deductionAmount = shortageTons * Number(trip?.rate_per_ton || 0);
+    const deductionAmount = Math.round(shortageTons * Number(trip?.rate_per_ton || 0) * 100) / 100;
     const referenceNo = trip ? buildReference(trip, row) : null;
 
     if (trip && row.factory_weight_tons > tripWeight) {
@@ -141,7 +138,8 @@ async function enrichRows(rows) {
       row.action = 'duplicate';
       row.warnings.push('Shortage deduction already exists for this LR and vehicle');
     } else {
-      row.action = shortageTons > 0 ? 'create' : 'skip';
+      row.action = deductionAmount > 0 ? 'create' : 'skip';
+      if (trip && shortageTons > 0 && !deductionAmount) row.warnings.push('The trip has no rate, so no amount can be deducted');
     }
 
     row.trip = trip || null;
@@ -185,15 +183,19 @@ export async function previewReconciliationWorkbook(buffer) {
 export async function importReconciliationWorkbook(buffer, userId) {
   const summary = await previewReconciliationWorkbook(buffer);
   await withTransaction(async (client) => {
+    const parties = new Set();
     for (const row of summary.rows) {
-      if (row.errors.length || row.action !== 'create') continue;
+      if (row.errors.length) continue;
+      await client.query("UPDATE trips SET received_tons = $1, updated_at = NOW() WHERE id = $2 AND status IN ('in_transit', 'delivered')", [row.factory_weight_tons, row.trip.id]);
+      if (row.action !== 'create') continue;
+      parties.add(row.trip.factory_id);
       await client.query(
         `INSERT INTO payments (
           factory_id, delivery_order_id, trip_id, payment_type, payment_date, amount,
           mode, reference_no, narration, notes, created_by
         )
         VALUES ($1,NULL,$2,'shortage_deduction',$3,$4,'shortage_deduction',$5,$6,$7,$8)
-        ON CONFLICT (reference_no) WHERE payment_type = 'shortage_deduction' DO NOTHING`,
+        ON CONFLICT (reference_no) WHERE payment_type = 'shortage_deduction' AND reference_no IS NOT NULL DO NOTHING`,
         [
           row.trip.factory_id,
           row.trip.id,
@@ -206,6 +208,7 @@ export async function importReconciliationWorkbook(buffer, userId) {
         ]
       );
     }
+    for (const id of parties) await settleOldestFirst(client, id);
   });
 
   return {
