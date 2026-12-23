@@ -124,9 +124,11 @@ try {
     const vehicle = (await api('/vehicles', owner)).find((v) => v.status === 'available' && v.ownership === 'own' && v.dispatch_compliance_status !== 'blocked');
     fresh = await api('/trips', owner, { trip_date: old.trip_date, vehicle_id: vehicle.id, driver_id: driver.driver_id, weight_tons: 30, status: 'planned' });
     shell(`cmd jobscheduler run -f ${app} 1`);
-    await until('the notification', () => /New trip/.test(shell('dumpsys notification --noredact')));
+    const showing = () => shell('cmd notification list').split('\n').filter((l) => l.includes(`|${app}|`) && !l.includes('ranker'));
+    await until('the notification', () => showing().length > 0 && /New trip/.test(shell('dumpsys notification --noredact')));
     assert.ok(!/Updates are waiting/.test(shell('dumpsys notification --noredact')), 'nothing is waiting any more');
-    shell('cmd statusbar expand-notifications'); await wait(1500); picture('4-notification');
+    shell('cmd statusbar expand-notifications'); await wait(4000); picture('4-notification');
+    assert.equal(showing().length, 1, 'still there after a few seconds');
   });
   await step('does not repeat the same notification', async () => {
     shell('cmd statusbar collapse'); shell('service call notification 1'); await wait(1000);

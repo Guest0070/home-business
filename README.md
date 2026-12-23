@@ -14,6 +14,7 @@ Runs a coal transport business from one place: trucks, drivers, trips, delivery 
 | Reports | Profit by truck, driver, route and party, and CSV files for Tally or Zoho |
 | Statistics | Changes against the period before, month-by-month charts, days each truck was out, extra diesel, how fast parties pay, time lost on the way |
 | Spreadsheet | Edit many rows like Excel, with undo and history |
+| Android app | Notifications, camera, and driver updates that work without signal |
 | Driver phone | Drivers sign in with their phone number and see only their own trips, in Hindi or English |
 
 Press `Ctrl K` (or **Find** on a phone) to jump to any truck, driver, LR, party or invoice.
@@ -90,6 +91,24 @@ node scripts/app.mjs prepare
 pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
 ```
 
+## Android app
+
+The app shows this server's own screens, so it does not need an update when a screen changes. On top of the browser it adds:
+
+- **Drivers can work without signal.** Trip updates and slip photos stay on the phone and go to the office, in order and with the right time, when the signal is back and the app is open.
+- **Notifications** for new trips (drivers) and urgent alerts (office). The phone asks the server about every 15 minutes, and Android may stretch that to save battery.
+- The camera, files saved to Downloads, printing, and a login that lasts 30 days.
+
+To set it up:
+
+1. Put `coal-tms.apk` in the `runtime` folder on the server.
+2. On the phone, open `http://YOUR-SERVER:4000/app.html`, install the app, then press **Connect the app**. **Settings, Phone app** has a button that sends this page on WhatsApp.
+3. Sign in with the usual login. A lost phone: reset that person's password in **Settings, Logins**, and the phone is signed out at once.
+
+An office Wi-Fi address such as `192.168.1.20` works only inside the office. Drivers need the tunnel described above, and for addresses on the internet the app accepts only https. It needs Android 7 or newer with an up-to-date Android System WebView.
+
+To build it, install the Android SDK and run `./gradlew assembleRelease` in `android`. Without the signing key the result cannot be installed. The key belongs in `android/signing` and is never on GitHub: **keep a copy somewhere safe, because phones refuse an update signed with another key.** Raise `versionCode` in `android/app/build.gradle.kts` for every version you hand out.
+
 ## Settings
 
 All of them are in `backend/.env`, with notes in [`backend/.env.example`](backend/.env.example). Never put `backend/.env` on GitHub. WheelsEye opens in its own portal, because live GPS needs API access from them. Google Sheets export needs your own Google client ID.
@@ -108,6 +127,7 @@ backend/src/modules     one file for each area of the app
 backend/test            tests
 frontend/src/pages      one file for each screen
 frontend/src/driver     the driver phone screen
+android                 the Android app, and android/e2e tests it on an emulator
 frontend/src/ui.jsx     shared buttons, forms and tables
 ```
 
