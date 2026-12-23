@@ -91,6 +91,8 @@ class MainActivity : Activity() {
         }.apply { visibility = View.GONE }
         fillScreen(FrameLayout(this).apply { addView(web); addView(trouble) })
         if (state == null || web.restoreState(state) == null) load(target(intent))
+        // A force stop, which some phones do by themselves to save battery, also removes the background check.
+        if (Store(this).token != null) NoticeJob.schedule(this, true)
     }
 
     override fun onNewIntent(intent: Intent) {
