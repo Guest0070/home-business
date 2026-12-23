@@ -146,14 +146,16 @@ try {
 
   await step('signing out stops the background check', async () => {
     await page.click('text=Sign out'); await page.waitForSelector('[name=login]');
-    await until('no job', () => !shell(`dumpsys jobscheduler ${app}`).includes(`${app}/com.coaltms.app.NoticeJob`) || !shell(`cmd jobscheduler get-job-state ${app} 1 2>&1`).match(/waiting|ready|pending|active/));
+    await until('no job', () => shell(`cmd jobscheduler run -f ${app} 1 2>&1 || true`).includes('Could not find job'));
   });
   await step('owner signs in, back button closes a window before leaving the page', async () => {
     await page.fill('[name=login]', 'owner@demo.local'); await page.fill('[name=password]', 'demo-pass-123'); await page.click('button[type=submit]');
     await page.waitForSelector('.dock'); await wait(2500); picture('6-owner');
     await page.click('.dock a:has-text("Trips")'); await page.waitForSelector('h1:has-text("Trips")');
     await page.click('.dock .add'); await page.waitForSelector('dialog[open]');
-    shell('input keyevent KEYCODE_BACK'); await page.waitForSelector('dialog[open]', { state: 'detached' });
+    await wait(800); shell('input keyevent KEYCODE_BACK'); await wait(1000);
+    if (await page.locator('dialog[open]').count()) shell('input keyevent KEYCODE_BACK'); // the first one may only close the keyboard
+    await page.waitForSelector('dialog[open]', { state: 'detached' });
     assert.ok((await page.evaluate(() => location.hash)).startsWith('#/trips'));
     shell('input keyevent KEYCODE_BACK'); await page.waitForSelector('h1:has-text("Today")');
   });
