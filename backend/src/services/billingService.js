@@ -20,7 +20,7 @@ export async function settleOldestFirst(client, factoryId) {
   await lockParty(client, factoryId);
   const credits = (await client.query(
     `SELECT p.id, p.amount - COALESCE((SELECT SUM(amount) FROM payment_invoice_allocations WHERE payment_id = p.id), 0) AS free
-     FROM payments p WHERE p.factory_id = $1 ORDER BY p.payment_date, p.created_at, p.id`, [factoryId])).rows.map((r) => ({ id: r.id, free: round(r.free) })).filter((r) => r.free > 0);
+     FROM payments p WHERE p.factory_id = $1 AND NOT p.from_old_books ORDER BY p.payment_date, p.created_at, p.id`, [factoryId])).rows.map((r) => ({ id: r.id, free: round(r.free) })).filter((r) => r.free > 0);
   const invoices = (await client.query(
     "SELECT id, balance FROM invoice_status WHERE factory_id = $1 AND status = 'issued' AND balance > 0 ORDER BY invoice_date, seq", [factoryId])).rows;
   for (const invoice of invoices) {
@@ -104,6 +104,14 @@ export async function deleteReceipt(client, id) {
   return { message: rows.length > 1 ? 'Payment and its deductions deleted' : 'Payment deleted' };
 }
 
+/** Lets money from before the upgrade pay off invoices after all, for a party that had really paid ahead. */
+export async function releaseOldPayment(client, id) {
+  const row = (await client.query('UPDATE payments SET from_old_books = FALSE WHERE id = $1 AND from_old_books RETURNING factory_id', [id])).rows[0];
+  if (!row) throw new ApiError(409, 'This payment is already in use');
+  await settleOldestFirst(client, row.factory_id);
+  return { message: 'The payment now pays off the oldest invoices' };
+}
+
 export async function createInvoice(client, input, userId) {
   const company = (await client.query('SELECT * FROM company_settings')).rows[0];
   const party = (await client.query('SELECT * FROM factories WHERE id = $1', [input.factory_id])).rows[0];
@@ -137,7 +145,9 @@ export async function createInvoice(client, input, userId) {
   const igst = charged && !local ? round(taxable * rate / 100) : 0;
 
   const fy = financialYear(input.invoice_date);
-  const seq = (await client.query('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM invoices WHERE fy = $1', [fy])).rows[0].n;
+  // Someone who moves here in the middle of a year goes on from his own last number.
+  const start = company.invoice_start_fy === fy ? Number(company.invoice_start || 1) : 1;
+  const seq = Math.max(start, (await client.query('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM invoices WHERE fy = $1', [fy])).rows[0].n);
   const invoiceNo = `${company.invoice_prefix}/${fy}/${String(seq).padStart(4, '0')}`;
   const days = input.credit_days ?? party.credit_days ?? company.credit_days;
   const seller = {

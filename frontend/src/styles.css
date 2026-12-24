@@ -251,3 +251,14 @@ input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--action);
 .drv .pair .btn { justify-content: center; text-align: center; }
 
 .page-head h1, .facts dd, .way { overflow-wrap: anywhere; }
+
+/* lorry receipt, savings, driver's e-way bill */
+.only-print { display: none; } @media print { .only-print { display: block; } }
+.copies { display: grid; gap: 22px; } .lr { font-size: 13.5px; } .lr th { width: 1%; white-space: nowrap; } .lr thead th { width: auto; } .lr .lr-no { font: 700 24px/1.2 'Barlow Condensed', sans-serif; } .lr td { min-width: 90px; } .lr-sign td { height: 92px; width: 25%; color: #444; }
+@media print { .copies { display: block; } .copies .paper + .paper { break-before: page; } }
+.leak { border-bottom: 1px solid var(--line); } .leak:last-child { border: 0; }
+.leak summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: baseline; padding: 12px 16px; cursor: pointer; list-style: none; } .leak summary::-webkit-details-marker { display: none; } .leak summary:hover { background: var(--raised); } .leak summary strong { font-weight: 600; } .leak summary strong::after { content: '+'; display: inline-block; margin-left: 8px; color: var(--soft); font-weight: 500; } .leak[open] summary strong::after { content: '−'; } .leak summary small { display: block; color: var(--soft); max-width: 75ch; }
+.leak summary b { font: 600 25px/1 'Barlow Condensed', sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; } .leak summary b em { font: 400 13.5px Mukta, sans-serif; color: var(--soft); } .leak-foot { padding: 9px 16px 14px; color: var(--soft); font-size: 14px; }
+@media (max-width: 700px) { .leak summary { grid-template-columns: 1fr; gap: 6px; } }
+.clean { columns: 2 280px; color: var(--soft); }
+.eway { border: 1px solid var(--line-strong); border-radius: 6px; padding: 9px 12px; } .eway span, .eway small { display: block; color: var(--soft); font-size: 14.5px; } .eway b { font-size: 23px; letter-spacing: .02em; font-variant-numeric: tabular-nums; } .eway.ends { border-color: var(--red); } .eway.ends small { color: var(--red); }

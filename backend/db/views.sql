@@ -9,6 +9,7 @@ SELECT
   t.mine_id, m.name AS mine_name, t.factory_id, f.name AS factory_name,
   t.route_id, t.distance_km, t.weight_tons, t.rate_per_ton, t.received_tons,
   CASE WHEN t.received_tons IS NOT NULL AND t.weight_tons IS NOT NULL THEN GREATEST(t.weight_tons - t.received_tons, 0) END AS shortage_tons,
+  t.eway_bill_no, t.eway_valid_until, t.goods,
   t.return_party_id, COALESCE(rp.name, t.return_party_name) AS return_party_name,
   t.return_from_name, t.return_to_name, t.return_weight_tons, t.return_rate_per_ton, t.return_notes, t.notes,
   t.created_at, GREATEST(t.updated_at, e.updated_at) AS updated_at,
@@ -109,7 +110,7 @@ SELECT driver_id, MAX(driver_name) AS driver_name, COUNT(*)::INT AS total_trips,
   ROUND(SUM(profit), 2) AS total_profit, ROUND(AVG(profit), 2) AS average_profit,
   ROUND(SUM(distance_km) FILTER (WHERE diesel_litres > 0) / NULLIF(SUM(diesel_litres) FILTER (WHERE distance_km IS NOT NULL), 0), 2) AS mileage,
   COUNT(*) FILTER (WHERE abnormal_diesel)::INT AS abnormal_diesel_trips
-FROM trip_financials WHERE status <> 'cancelled' AND driver_id IS NOT NULL
+FROM trip_financials WHERE status IN ('in_transit', 'delivered', 'closed') AND driver_id IS NOT NULL
 GROUP BY driver_id;
 
 -- What each driver is holding: cash given, less cash returned, less what he spent on trips.
@@ -145,6 +146,24 @@ SELECT COALESCE(o.owner_key, p.owner_key) AS id, COALESCE(o.owner_name, p.owner_
   COALESCE(p.tds, 0) AS tds, COALESCE(p.deducted, 0) AS deducted,
   COALESCE(o.hire, 0) - COALESCE(p.paid, 0) - COALESCE(p.tds, 0) - COALESCE(p.deducted, 0) AS balance
 FROM owed o FULL JOIN paid p ON p.owner_key = o.owner_key;
+
+-- What the business owes each pump and shop: old balance, credit slips and workshop jobs, less what was paid.
+CREATE VIEW supplier_ledger AS
+SELECT s.id, s.name, s.kind, s.phone, s.gstin, s.notes, s.is_active, s.opening_balance,
+  COALESCE(e.bills, 0) + COALESCE(j.jobs, 0) AS bills, COALESCE(e.paid, 0) AS paid, COALESCE(e.discounts, 0) AS discounts, COALESCE(e.litres, 0) AS litres,
+  s.opening_balance + COALESCE(e.bills, 0) + COALESCE(j.jobs, 0) - COALESCE(e.paid, 0) - COALESCE(e.discounts, 0) AS balance,
+  GREATEST(e.last_bill, j.last_job) AS last_bill, e.last_paid
+FROM suppliers s
+LEFT JOIN (SELECT supplier_id, SUM(amount) FILTER (WHERE kind = 'bill') AS bills, SUM(amount) FILTER (WHERE kind = 'payment') AS paid, SUM(amount) FILTER (WHERE kind = 'discount') AS discounts,
+    SUM(litres) AS litres, MAX(entry_date) FILTER (WHERE kind = 'bill') AS last_bill, MAX(entry_date) FILTER (WHERE kind = 'payment') AS last_paid FROM supplier_entries GROUP BY supplier_id) e ON e.supplier_id = s.id
+LEFT JOIN (SELECT supplier_id, SUM(total_cost) AS jobs, MAX(opened_on) AS last_job FROM maintenance_jobs WHERE supplier_id IS NOT NULL GROUP BY supplier_id) j ON j.supplier_id = s.id;
+
+-- Costs that belong to a truck, or to the business, but to no trip. Every report adds these the same way.
+CREATE VIEW other_costs AS
+SELECT vehicle_id, opened_on AS cost_date, 'workshop'::text AS kind, total_cost AS amount FROM maintenance_jobs WHERE total_cost > 0
+UNION ALL SELECT vehicle_id, paid_on, 'challans', paid_amount FROM traffic_challans WHERE status = 'paid' AND NOT recover_from_driver AND paid_amount > 0
+UNION ALL SELECT vehicle_id, paid_at::date, 'tolls', amount FROM toll_charges WHERE cost_on = 'truck'
+UNION ALL SELECT vehicle_id, entry_date, 'shops', amount FROM supplier_entries WHERE kind = 'bill' AND trip_id IS NULL;
 
 CREATE VIEW bank_account_balances AS
 SELECT a.id AS bank_account_id, a.account_name, a.bank_name, a.account_holder_name, a.account_number_last4, a.ifsc_code,

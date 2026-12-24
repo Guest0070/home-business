@@ -15,7 +15,7 @@ const router = Router();
 router.use(allow('driver.self'));
 router.use((req, _res, next) => (req.user.driver_id ? next() : next(new ApiError(403, 'This login is not linked to a driver yet. Ask the office.'))));
 
-const columns = `t.id, t.trip_date, t.lr_number, t.status, t.vehicle_no, t.mine_name, t.factory_name, t.distance_km, t.weight_tons, t.received_tons, t.do_number, t.notes, t.loaded_at, t.delivered_at,
+const columns = `t.id, t.trip_date, t.lr_number, t.status, t.vehicle_no, t.mine_name, t.factory_name, t.distance_km, t.weight_tons, t.received_tons, t.do_number, t.notes, t.eway_bill_no, t.eway_valid_until, t.loaded_at, t.delivered_at,
   (SELECT row_to_json(h) FROM (SELECT halt_type, started_at FROM trip_halt_logs WHERE trip_id = t.id AND ended_at IS NULL LIMIT 1) h) AS halt,
   (SELECT COUNT(*)::INT FROM attachments a WHERE a.entity_type = 'trip' AND a.entity_id = t.id) AS photos`;
 // The phone keeps updates while there is no signal and sends them later, with the time they happened.

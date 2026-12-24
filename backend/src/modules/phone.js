@@ -17,7 +17,7 @@ router.get('/', handle(async (req) => {
   }
   if (!can(req.user, 'ops.view')) return [];
   return (await loadAlerts(req.user)).filter((a) => a.severity === 'high').slice(0, 30)
-    .map((a) => ({ id: `${a.kind}-${a.id}`, title: [a.vehicle_no, a.title].filter(Boolean).join(': '), body: a.kind === 'halt' || a.kind === 'order' || a.kind === 'invoice' ? a.detail : '', link: a.link.replace(/^#/, '') }));
+    .map((a) => ({ id: `${a.kind}-${a.id}`, title: [a.vehicle_no, a.title].filter(Boolean).join(': '), body: a.kind === 'halt' || a.kind === 'eway' || a.kind === 'order' || a.kind === 'invoice' ? a.detail : '', link: a.link.replace(/^#/, '') }));
 }));
 export default router;
 

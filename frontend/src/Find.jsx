@@ -6,7 +6,7 @@ import { matches, Plate, Tag } from './ui.jsx';
 
 const kinds = {
   truck: ['Truck', (r) => `/trucks/${r.id}`], driver: ['Driver', (r) => `/drivers/${r.id}`], trip: ['Trip', (r) => `/trips/${r.id}`], order: ['D.O.', (r) => `/orders/${r.id}`],
-  challan: ['Challan', () => '/challans'], party: ['Party', (r) => `/payments/${r.id}`], invoice: ['Invoice', (r) => `/invoices/${r.id}`]
+  shop: ['Shop', (r) => `/shops/${r.id}`], challan: ['Challan', () => '/challans'], party: ['Party', (r) => `/payments/${r.id}`], invoice: ['Invoice', (r) => `/invoices/${r.id}`]
 };
 /** Ctrl+K: type any part of a truck number, name, LR, party or invoice, and press Enter. */
 export default function Find({ screens, onNewTrip, onClose }) {

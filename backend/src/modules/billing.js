@@ -4,7 +4,7 @@ import { today } from '../config/env.js';
 import { query, withTransaction } from '../config/db.js';
 import { validate } from '../middleware/validate.js';
 import { postBankEntry, removeBankEntry } from '../services/bankLinks.js';
-import { cancelInvoice, createInvoice, deleteReceipt, recordReceipt } from '../services/billingService.js';
+import { cancelInvoice, createInvoice, deleteReceipt, recordReceipt, releaseOldPayment } from '../services/billingService.js';
 import { buildReconciliationTemplateWorkbook, importReconciliationWorkbook, previewReconciliationWorkbook } from '../services/reconciliationService.js';
 import { ApiError } from '../utils/apiError.js';
 import { body, f, idParam } from '../utils/fields.js';
@@ -31,6 +31,7 @@ paymentRoutes.post('/', allow('billing.write'), validate(body({
   allocations: z.array(z.object({ invoice_id: z.guid(), amount: z.coerce.number().positive() })).max(200).optional()
 })), handle((req) => withTransaction((c) => recordReceipt(c, req.body, req.user.id)), 201));
 paymentRoutes.delete('/:id', allow('billing.write'), validate(idParam), handle((req) => withTransaction((c) => deleteReceipt(c, req.params.id))));
+paymentRoutes.post('/:id/use', allow('billing.write'), validate(idParam), handle((req) => withTransaction((c) => releaseOldPayment(c, req.params.id))));
 paymentRoutes.get('/ledger', handle(async () => (await query('SELECT * FROM party_ledger WHERE is_active OR pending_balance <> 0 ORDER BY pending_balance DESC, factory_name')).rows));
 paymentRoutes.get('/ageing', handle(async () => (await query(
   `SELECT factory_id, factory_name, SUM(balance) AS total, COALESCE(SUM(balance) FILTER (WHERE days_overdue = 0), 0) AS not_due,

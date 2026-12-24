@@ -10,7 +10,7 @@ function Company() {
   const load = useLoad('/settings');
   return <Loaded load={load}>{(row) => <CompanyForm row={row} />}</Loaded>;
 }
-const companyKeys = ['company_name', 'address', 'phone', 'email', 'gstin', 'pan', 'state_code', 'invoice_prefix', 'invoice_footer', 'gst_mode', 'gst_rate', 'sac_code', 'credit_days', 'min_kmpl', 'idle_days', 'slow_trip_days'];
+const companyKeys = ['company_name', 'address', 'phone', 'email', 'gstin', 'pan', 'state_code', 'invoice_prefix', 'invoice_footer', 'gst_mode', 'gst_rate', 'sac_code', 'credit_days', 'min_kmpl', 'idle_days', 'slow_trip_days', 'invoice_start', 'goods_name', 'lr_terms'];
 function CompanyForm({ row }) {
   const can = useCan();
   const { toast } = useFeedback();
@@ -21,6 +21,8 @@ function CompanyForm({ row }) {
   const fields = [
     { name: 'company_name', label: 'Company name', required: true }, { name: 'phone', label: 'Phone' }, { name: 'address', label: 'Address', type: 'textarea', wide: true }, { name: 'email', label: 'Email' }, { name: 'gstin', label: 'GSTIN', upper: true, max: 15 }, { name: 'pan', label: 'PAN', upper: true, max: 10 }, { name: 'state_code', label: 'GST state code', max: 2, hint: 'Only if you have no GSTIN. Chhattisgarh is 22.' },
     { heading: 'Invoices' }, { name: 'invoice_prefix', label: 'Invoice numbers start with', upper: true, max: 5, required: true, hint: `They look like ${form.invoice_prefix}/26-27/0001 and restart each April` }, { name: 'credit_days', label: 'Usual days to pay', type: 'number', required: true }, { name: 'gst_mode', label: 'GST on freight', type: 'select', options: [['rcm', 'Party pays it (reverse charge)'], ['forward', 'You charge it'], ['none', 'No GST']], hint: 'Ask your CA which one you are registered for.' }, { name: 'gst_rate', label: 'GST rate, %', type: 'number', required: true }, { name: 'sac_code', label: 'SAC code', required: true }, { name: 'invoice_footer', label: 'Printed at the bottom', type: 'textarea', wide: true, hint: 'Bank details for payment, jurisdiction, terms' },
+    { name: 'invoice_start', label: 'Go on from invoice number', type: 'number', hint: 'Only if you move here in the middle of the year. Write the number your next invoice should have, such as 215.' },
+    { heading: 'Lorry receipts' }, { name: 'goods_name', label: 'Goods', hint: 'Printed on every LR, unless a trip says otherwise' }, { name: 'lr_terms', label: 'Terms printed on the LR', type: 'textarea', wide: true, hint: 'Copy them from your printed LR book' },
     { heading: 'Warnings' }, { name: 'min_kmpl', label: 'Flag diesel below, km/l', type: 'number', required: true }, { name: 'slow_trip_days', label: 'Flag a trip not delivered after, days', type: 'number', required: true }, { name: 'idle_days', label: 'Highlight a truck free for over, days', type: 'number', required: true }
   ];
   const save = async (e) => { e.preventDefault(); setProblem(''); setErrors({}); try { await api.put('/settings', form); toast('Settings saved'); } catch (error) { setErrors(error.fields || {}); setProblem(error.message); } };
@@ -73,7 +75,7 @@ function Places() {
   );
 }
 
-const tableNames = { trips: 'Trip', expenses: 'Trip costs', payments: 'Payment', invoices: 'Invoice', bank_transactions: 'Bank entry', bank_accounts: 'Bank account', bank_loans: 'Loan', bank_loan_installments: 'EMI', vehicles: 'Truck', drivers: 'Driver', driver_salary_payments: 'Salary', driver_advances: 'Driver cash', hire_payments: 'Truck hire payment', traffic_challans: 'Challan', maintenance_jobs: 'Workshop job', vehicle_compliance_items: 'Paper', delivery_orders: 'Delivery order', factories: 'Party', mines: 'Mine', routes: 'Route', users: 'Login', company_settings: 'Settings' };
+const tableNames = { trips: 'Trip', expenses: 'Trip costs', payments: 'Payment', invoices: 'Invoice', bank_transactions: 'Bank entry', bank_accounts: 'Bank account', bank_loans: 'Loan', bank_loan_installments: 'EMI', vehicles: 'Truck', drivers: 'Driver', driver_salary_payments: 'Salary', driver_advances: 'Driver cash', hire_payments: 'Truck hire payment', traffic_challans: 'Challan', maintenance_jobs: 'Workshop job', vehicle_compliance_items: 'Paper', delivery_orders: 'Delivery order', factories: 'Party', mines: 'Mine', routes: 'Route', suppliers: 'Pump or shop', supplier_entries: 'Pump or shop entry', users: 'Login', company_settings: 'Settings' };
 function History() {
   const [table, setTable] = useState('');
   const [before, setBefore] = useState('');

@@ -10,6 +10,9 @@ Runs a coal transport business from one place: trucks, drivers, trips, delivery 
 | Trips | Planned, loading, on the road, delivered, closed. Loading and delivery slips as photos. Coal shortage against your limit |
 | Trucks | Own and hired trucks, papers with expiry warnings, challans, workshop jobs, and a day-by-day chart that shows idle days |
 | Drivers | Trips, leave, salary, and the cash each driver is holding |
+| Lorry receipts | LR in three copies, e-way bill number with a warning before it ends |
+| Pumps, shops, FASTag | Credit accounts, diesel slips and tolls that find their own trip |
+| Money to save | What is being lost, what is stuck and what looks odd, with the trips behind it |
 | Money | GST invoices, part payments, TDS, account statements, hired truck owners, bank accounts, statement import, loans and EMIs |
 | Reports | Profit by truck, driver, route and party, and CSV files for Tally or Zoho |
 | Statistics | Changes against the period before, month-by-month charts, days each truck was out, extra diesel, how fast parties pay, time lost on the way |
@@ -146,6 +149,7 @@ Things that have gone wrong before, so check them when you change something:
 - **Lock before you add up.** Anything that reads trips, invoices or payments and then writes money locks them first, in this order: party, then trips, then payments.
 - **Rules that protect money live in the database** (`guard_trip`, `guard_expense`), because forms, the spreadsheet, Excel and Google all write to the same tables. In a `BEFORE` trigger, computed columns such as `freight` are still empty, so leave them out of comparisons.
 - **A form that saves a whole record sends back the `updated_at` it opened with**, so an old form cannot undo a newer change.
+- **A trip's diesel and toll have one owner.** Slips and FASTag lines reach a trip only through `services/tripCosts.js`. A cost with no trip shows up in the view `other_costs`; every report adds that view.
 - **Trips keep their own copy of what a truck or D.O. was that day** (`hired_owner`, mine, party). Never read it from today's truck or D.O.
 - **Round money with `toPaisa`,** never with plain `Math.round`.
 
@@ -154,4 +158,8 @@ The tests make and delete their own databases, so the user in the address needs 
 ```bash
 cd backend
 TEST_DATABASE_URL=postgres://USER:PASSWORD@localhost:5432/postgres npm test
+
+# Screens. Needs an EMPTY database you can throw away, and a built frontend.
+cd ../frontend && npm run build && cd ../e2e && npm ci && npx playwright install chromium
+E2E_DATABASE_URL=postgres://USER:PASSWORD@localhost:5432/EMPTY_DB npm test
 ```

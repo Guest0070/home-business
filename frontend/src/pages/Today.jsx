@@ -69,6 +69,7 @@ export default function Today() {
               <a href="#/payments"><span>Parties owe you</span><strong>{moneyShort(b.money.receivable)}</strong><small className={Number(b.money.overdue) ? 'text-red' : ''}>{moneyShort(b.money.overdue)} is late</small></a>
               <a href="#/invoices"><span>Delivered, not billed</span><strong>{moneyShort(b.money.unbilled)}</strong><small>Make the invoices</small></a>
               <a href="#/hired"><span>You owe truck owners</span><strong>{moneyShort(b.money.hire_payable)}</strong></a>
+              {Number(b.money.shop_payable) > 0 && <a href="#/shops"><span>You owe pumps and shops</span><strong>{moneyShort(b.money.shop_payable)}</strong></a>}
               {can('bank.view') && <a href="#/bank"><span>In the bank</span><strong>{moneyShort(b.money.bank_balance)}</strong></a>}
             </div>
           )}

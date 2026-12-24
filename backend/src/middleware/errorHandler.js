@@ -18,6 +18,8 @@ const duplicateMessages = {
   users_driver_id_key: 'That driver already has a login',
   traffic_challans_challan_no_key: 'That challan number is already recorded',
   bank_accounts_account_name_key: 'A bank account with that name already exists',
+  suppliers_name_key: 'An account with that name already exists',
+  supplier_entries_bill_key: 'That bill number is already recorded for this shop',
   idx_invoice_lines_leg: 'One of these trips is already on another invoice'
 };
 

@@ -5,10 +5,14 @@ import { go, useCan, useDebounced, useLoad, useRoute } from '../lib/hooks.js';
 import { driverOptions, nameOptions, orderOptions, truckOptions, useMasters } from '../lib/masters.js';
 import { Button, Dialog, editable, Facts, Files, FormDialog, ImportDialog, Loaded, MoreMenu, Notice, Page, Panel, Plate, SearchBox, Table, Tabs, Tag, useFeedback, Warn } from '../ui.jsx';
 import { CashForm } from './Drivers.jsx';
+import LorryReceipt from './LorryReceipt.jsx';
 
 const costKeys = ['diesel_litres', 'diesel_cost', 'driver_allowance', 'toll', 'other_expenses', 'hire_charges', 'diesel_by_driver', 'toll_by_driver'];
-const tripKeys = ['trip_date', 'lr_number', 'vehicle_id', 'driver_id', 'delivery_order_id', 'mine_id', 'factory_id', 'distance_km', 'weight_tons', 'rate_per_ton', 'received_tons', 'return_party_id', 'return_from_name', 'return_to_name', 'return_weight_tons', 'return_rate_per_ton', 'return_notes', 'notes'];
+const tripKeys = ['trip_date', 'lr_number', 'vehicle_id', 'driver_id', 'delivery_order_id', 'mine_id', 'factory_id', 'distance_km', 'weight_tons', 'rate_per_ton', 'received_tons', 'return_party_id', 'return_from_name', 'return_to_name', 'return_weight_tons', 'return_rate_per_ton', 'return_notes', 'notes', 'goods', 'eway_bill_no', 'eway_valid_until'];
 const blankZero = (v) => (Number(v) === 0 ? '' : v);
+
+/** One day for every 200 km or part of it, counted to midnight of the next day. */
+const ewayHint = (km) => (Number(km) > 0 ? `For ${number(km)} km, a bill made today normally ends on ${date(addDays(today(), Math.ceil(Number(km) / 200)))}. Copy the date from the bill.` : 'Copy it from the bill. You are warned the day before.');
 
 function costFields({ market, seeMoney }) {
   return [
@@ -29,7 +33,7 @@ export function TripForm({ trip, copy, onClose, onSaved }) {
   const source = trip || copy;
   const initial = { ...editable(source, [...tripKeys, ...costKeys]) };
   costKeys.forEach((k) => { initial[k] = typeof source?.[k] === 'boolean' ? source[k] : blankZero(initial[k]); });
-  if (!trip) Object.assign(initial, { trip_date: today(), status: 'loading', lr_number: '', received_tons: '', ...(copy ? { weight_tons: '', diesel_litres: '', diesel_cost: '' } : {}) });
+  if (!trip) Object.assign(initial, { trip_date: today(), status: 'loading', lr_number: '', received_tons: '', ...(copy ? { eway_bill_no: '', eway_valid_until: '', weight_tons: '', diesel_litres: '', diesel_cost: '' } : {}) });
   const truck = (id) => lists.vehicles.find((v) => v.id === id);
   const orders = orderOptions(lists.orders);
   if (source?.delivery_order_id && !orders.some((o) => o.id === source.delivery_order_id)) orders.push({ id: source.delivery_order_id, label: source.do_number });
@@ -57,6 +61,7 @@ export function TripForm({ trip, copy, onClose, onSaved }) {
       { name: 'weight_tons', label: 'Loaded weight, tons', type: 'number' },
       seeMoney && { name: 'rate_per_ton', label: 'Rate per ton', type: 'money', hint: Number(f.weight_tons) * Number(f.rate_per_ton) > 0 ? `Freight ${money(f.weight_tons * f.rate_per_ton)}` : undefined },
       (trip?.received_tons || ['delivered', 'closed'].includes(trip?.status) || f.status === 'delivered') && { name: 'received_tons', label: 'Received at party, tons', type: 'number' },
+      { heading: 'E-way bill' }, { name: 'eway_bill_no', label: 'E-way bill number', max: 20, placeholder: '12 digits' }, { name: 'eway_valid_until', label: 'Valid until', type: 'date', hint: ewayHint(f.distance_km || path?.distance_km) }, { name: 'goods', label: 'Goods on the LR', placeholder: 'As set in Settings' },
       { heading: 'Trip costs', note: 'Add these later if you do not have them yet' }, ...costFields({ market, seeMoney }),
       { heading: 'Return load' },
       !showReturn && { name: 'show_return', label: 'The truck also carried a load back', type: 'check' },
@@ -174,11 +179,17 @@ function Detail({ id }) {
                 ['Diesel average', t.mileage ? <span className={t.abnormal_diesel ? 'text-red' : ''}>{t.mileage} km/l{t.abnormal_diesel ? ', high use' : ''}</span> : '–']]} />
               {t.notes && <p style={{ marginTop: 12 }}>{t.notes}</p>}
             </Panel>
+            <Panel title="LR and e-way bill" actions={<>{write && <Button onClick={() => setOpen('eway')}>{t.eway_bill_no ? 'Change e-way bill' : 'Add e-way bill'}</Button>}<a className="btn btn-plain" href={`#/trips/${id}/lr`}>Print LR</a></>}>
+              <Facts items={[['LR number', t.lr_number], ['E-way bill', t.eway_bill_no || (['loading', 'in_transit'].includes(t.status) ? <Warn>Not added</Warn> : '–')], ['Valid until', t.eway_valid_until ? date(t.eway_valid_until) : '–', ['loading', 'in_transit'].includes(t.status) && t.eway_valid_until && t.eway_valid_until <= today() ? 'red' : '']]} />
+              {t.status === 'in_transit' && t.eway_valid_until && t.eway_valid_until <= today() && <p className="text-red" style={{ marginTop: 8 }}>{t.eway_valid_until < today() ? 'It has ended.' : 'It ends tonight.'} It can be extended on the e-way bill site from 8 hours before it ends until 8 hours after.</p>}
+            </Panel>
             {t.return_party_name && <Panel title="Return load"><Facts items={[['Party', t.return_party_name], ['Route', route(t.return_from_name, t.return_to_name)], ['Weight', tons(t.return_weight_tons)], seeMoney && ['Freight', money(t.return_freight)], t.return_notes && ['Carried', t.return_notes]]} /></Panel>}
             <Panel title="Costs" actions={write && <Button onClick={() => setOpen('costs')}>Edit costs</Button>} flush>
               <Table rowKey={(r) => r[0]} rows={[['Diesel', t.diesel_cost, `${number(t.diesel_litres, 1)} litres${t.diesel_by_driver ? ', paid by driver' : ''}`], ['Toll', t.toll, t.toll_by_driver ? 'paid by driver' : ''], ['Driver bhatta', t.driver_allowance], ['Other', t.other_expenses], t.ownership === 'market' && seeMoney && ['Truck hire', t.hire_charges, t.owner_name]].filter(Boolean)}
                 columns={[{ key: 'a', label: 'Cost', render: (r) => <>{r[0]}{r[2] && <small>{r[2]}</small>}</> }, { key: 'b', label: 'Amount', num: true, render: (r) => moneyExact(r[1]) }]} foot={seeMoney ? { a: 'Total', b: moneyExact(t.total_expense) } : undefined} />
             </Panel>
+            {(t.slips?.length > 0 || t.tolls?.length > 0) && <Panel title="Slips and FASTag behind these costs" flush><Table rowKey={(r) => r.id} max={20} rows={[...t.slips.map((x) => ({ id: x.id, when: date(x.entry_date), what: <a href={`#/shops/${x.supplier_id}`}>{x.supplier_name}</a>, note: [words(x.item), x.litres && `${number(x.litres, 1)} litres`, x.bill_no].filter(Boolean).join(', '), amount: x.amount })), ...t.tolls.map((x) => ({ id: x.id, when: dateTime(x.paid_at), what: x.plaza || 'Toll', note: 'FASTag', amount: x.amount }))]}
+              columns={[{ key: 'w', label: 'When', render: (r) => r.when }, { key: 'n', label: 'Where', main: true, render: (r) => <>{r.what}<small>{r.note}</small></> }, { key: 'a', label: 'Amount', num: true, render: (r) => moneyExact(r.amount) }]} /></Panel>}
             <Panel><Files type="trip" id={id} canAdd={can('trips.write')} label="Loading slip, unloading slip, photos" /></Panel>
           </div>
           <div className="stack">
@@ -205,10 +216,11 @@ function Detail({ id }) {
       {open === 'copy' && <TripForm copy={t} onClose={() => setOpen('')} onSaved={(saved) => { setOpen(''); go(`/trips/${saved.id}`); }} />}
       {open === 'cash' && <CashForm driver={{ id: t.driver_id, name: t.driver_name }} trip={t} onClose={() => setOpen('')} onSaved={done} />}
       {open === 'costs' && <FormDialog title="Trip costs" initial={Object.fromEntries(costKeys.map((k) => [k, typeof costsBefore[k] === 'boolean' ? costsBefore[k] : blankZero(costsBefore[k] ?? '')]))} fields={costFields({ market: t.ownership === 'market' || t.truck_ownership === 'market', seeMoney })} onClose={() => setOpen('')} onSave={async (f) => { await api.patch(`/trips/${id}/costs`, Object.fromEntries(Object.entries(f).filter(([k]) => seeMoney || k !== 'hire_charges').map(([k, v]) => [k, v === '' ? 0 : v]).filter(([k, v]) => (typeof v === 'boolean' ? v !== Boolean(costsBefore[k]) : Number(v) !== Number(costsBefore[k] || 0))))); done(); }} />}
+      {open === 'eway' && <FormDialog title="E-way bill" note={t.lr_number} initial={{ eway_bill_no: t.eway_bill_no || '', eway_valid_until: t.eway_valid_until || '' }} fields={[{ name: 'eway_bill_no', label: 'E-way bill number', max: 20, placeholder: '12 digits' }, { name: 'eway_valid_until', label: 'Valid until', type: 'date', hint: ewayHint(t.distance_km) }]} onClose={() => setOpen('')} onSave={async (f) => { await api.patch(`/trips/${id}/eway`, f); done(); }} />}
       {open === 'halt' && <FormDialog title="The truck has stopped" initial={{ halt_type: 'breakdown' }} fields={[{ name: 'halt_type', label: 'Why', type: 'select', options: Object.entries(haltTypes) }, { name: 'location', label: 'Where' }, { name: 'notes', label: 'What happened', type: 'textarea', wide: true }]} onClose={() => setOpen('')} onSave={async (f) => { await api.post(`/trips/${id}/halts`, f); done(); }} />}
       {open === 'in_transit' && <FormDialog title="Truck has left the mine" saveLabel="Truck has left" initial={{ weight_tons: t.weight_tons || '' }} fields={[{ name: 'weight_tons', label: 'Loaded weight, tons', type: 'number', hint: 'From the loading slip' }]} onClose={() => setOpen('')} onSave={async (f) => { await api.post(`/trips/${id}/status`, { status: 'in_transit', ...f }); done(); }} />}
       {open === 'delivered' && <FormDialog title="Mark delivered" saveLabel="Mark delivered" initial={{ received_tons: '' }} fields={[{ name: 'received_tons', label: 'Received weight, tons', type: 'number', hint: (f) => { const gap = Number(t.weight_tons) - Number(f.received_tons); return f.received_tons && t.weight_tons ? (gap > 0 ? `${tons(gap)} short of the loaded ${tons(t.weight_tons)}` : 'No shortage') : 'From the unloading slip. You can add it later.'; } }]} onClose={() => setOpen('')} onSave={async (f) => { await api.post(`/trips/${id}/status`, { status: 'delivered', ...f }); done(); }} />}
     </Page>
   );
 }
-export default function Trips({ parts }) { return parts[0] ? <Detail key={parts[0]} id={parts[0]} /> : <List />; }
+export default function Trips({ parts }) { return parts[1] === 'lr' ? <LorryReceipt key={parts[0]} id={parts[0]} /> : parts[0] ? <Detail key={parts[0]} id={parts[0]} /> : <List />; }

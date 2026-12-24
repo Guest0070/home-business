@@ -1,6 +1,8 @@
 import { AlertTriangle, ChevronDown, FileText, Paperclip, Search, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, shrinkPhoto } from './lib/api.js';
+import { forgetForm, formKey, keepForm, readForm } from './lib/drafts.js';
+import { Session } from './lib/hooks.js';
 import { inApp, saveFile } from './lib/phone.js';
 import { stages, today, words } from './lib/format.js';
 
@@ -251,7 +253,11 @@ const readDraft = (key) => { try { return JSON.parse(localStorage.getItem(key));
  * onSave gets the values and may throw: messages land beside the right field.
  */
 export function FormDialog({ title, note, fields, initial = {}, onSave, onClose, saveLabel = 'Save', wide, draftKey, children, onChange }) {
-  const [draft] = useState(() => (draftKey ? readDraft(draftKey) : null));
+  const user = useContext(Session)?.user;
+  const [start] = useState(initial);
+  const [auto] = useState(() => (draftKey ? null : formKey(user?.id, window.location.hash.split('?')[0], title, note ?? '', initial)));
+  const [draft] = useState(() => (draftKey ? readDraft(draftKey) : readForm(auto)));
+  const secret = useRef([]);
   const [form, setForm] = useState({ ...initial, ...draft });
   const [errors, setErrors] = useState({});
   const [problem, setProblem] = useState('');
@@ -265,11 +271,14 @@ export function FormDialog({ title, note, fields, initial = {}, onSave, onClose,
     setForm((f) => { const next = { ...f, ...(typeof patch === 'function' ? patch(f) : patch) }; return onChange ? { ...next, ...onChange(next, f) } : next; });
   }, [onChange]);
   useEffect(() => { if (draftKey && dirty) try { localStorage.setItem(draftKey, JSON.stringify(form)); } catch { /* storage full */ } }, [draftKey, dirty, form]);
-  const forget = () => { if (draftKey) try { localStorage.removeItem(draftKey); } catch { /* nothing to clear */ } };
+  useEffect(() => { if (auto && dirty) keepForm(auto, start, form, secret.current); }, [auto, dirty, form, start]);
+  const forget = () => { forgetForm(auto); if (draftKey) try { localStorage.removeItem(draftKey); } catch { /* nothing to clear */ } };
   const list = (typeof fields === 'function' ? fields(form) : fields).filter(Boolean);
+  secret.current = list.filter((x) => x.type === 'password').map((x) => x.name);
   const leave = async () => {
     if (busy) return; // wait for the answer, so a failed save is never missed
     if (dirty && !(await confirm({ title: 'Leave without saving?', body: draftKey ? 'What you typed stays here for next time.' : 'What you typed will be lost.', action: 'Leave', cancel: 'Keep editing' }))) return;
+    if (!draftKey) forgetForm(auto);
     onClose();
   };
   const submit = async (event) => {
@@ -385,7 +394,7 @@ export function ImportDialog({ title, base, template, accept = '.xlsx', fields =
     const result = await api.upload(base, file, fields);
     const parts = [result.created && `${result.created} added`, result.updated && `${result.updated} updated`, result.matched && `${result.matched} ticked off`, result.duplicates && `${result.duplicates} already there`, result.failed && `${result.failed} not saved`].filter(Boolean);
     toast(parts.join(', ') || 'Nothing to change', result.failed ? 'amber' : 'green');
-    onDone();
+    onDone(result);
   });
   const names = { create: 'New', update: 'Update', match: 'Tick off', duplicate: 'Already there', skip: 'No change', error: 'Problem' };
   return (

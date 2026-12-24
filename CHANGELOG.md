@@ -1,5 +1,24 @@
 # Changes
 
+## 2.1.0 (24 December 2026)
+
+**New**
+- **Lorry receipt.** Every trip prints an LR in three copies: consignee, driver, office. It has the details GST asks a transporter for, and no rates.
+- **E-way bill.** Number and last valid day on each trip. You are warned the day before it ends and on the day itself, and the driver sees it on his phone.
+- **Pumps and shops.** Accounts for everyone who gives you credit. A diesel slip fills the trip it belongs to; diesel already typed on the trip is not counted twice. Paste a pump's whole monthly bill at once, print the account, record payments. Workshop jobs can go on a shop's account.
+- **FASTag tolls.** Load the bank's statement as Excel or CSV. Each toll goes to the trip the truck was on at that hour. A toll typed by hand is kept. A file can be taken back.
+- **Money to save.** One page with extra diesel, coal that did not arrive, trips at a loss, challans, idle trucks, late and unmade invoices, missing slips, cash with drivers, tolls with no trip, and tolls charged twice.
+- The first invoice number of the year can be set, to go on from an old invoice book.
+
+**Changed**
+- A form closed by accident (Back, reload, login ran out) opens again with what you typed. Kept in that tab for a day, dropped when you leave on purpose or sign out. Passwords are never kept.
+- Reports and Statistics count a trip once it has left the mine. Planned and loading trips no longer add freight.
+- Payments from before the update are marked "from the old books" and do not pay new invoices by themselves. Payments has a button to use one after all.
+- Reports take off tolls and shop bills that belong to no trip.
+
+**For developers**
+- `e2e/` clicks through the real app in a browser: every screen on desktop and phone, and the paths where data could be lost. GitHub runs it on every push.
+
 ## 2.0.1 (24 December 2026)
 
 A bug hunt over the whole app. Every server fix has a test in `backend/test/hardening.test.js`.

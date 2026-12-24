@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { date, stages, tons } from './format.js';
 
-/** Loads the lists a form needs. Names: vehicles, drivers, mines, factories, orders, routes, banks. */
-const paths = { vehicles: '/vehicles', drivers: '/drivers', mines: '/mines', factories: '/factories', orders: '/delivery-orders', routes: '/routes', banks: '/banking/accounts' };
+/** Loads the lists a form needs. Names: vehicles, drivers, mines, factories, orders, routes, banks, shops. */
+const paths = { vehicles: '/vehicles', drivers: '/drivers', mines: '/mines', factories: '/factories', orders: '/delivery-orders', routes: '/routes', banks: '/banking/accounts', shops: '/suppliers' };
 export function useMasters(...names) {
   const [lists, setLists] = useState(null);
   const key = names.filter(Boolean).join();

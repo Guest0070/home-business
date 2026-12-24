@@ -1,5 +1,5 @@
 import {
-  BarChart3, ChartSpline, Banknote, ClipboardList, FileCheck2, Handshake, IdCard, Landmark, LayoutGrid, Menu, Plus, ReceiptIndianRupee, Route, Search, Settings, ShieldAlert, Table2, Truck, Wrench, X
+  BarChart3, ChartSpline, Banknote, ClipboardList, FileCheck2, Fuel, Handshake, IdCard, Landmark, LayoutGrid, Menu, Plus, ReceiptIndianRupee, PiggyBank, Route, Search, Ticket, Settings, ShieldAlert, Table2, Truck, Wrench, X
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { api, getToken, setToken, whenSignedOut } from './lib/api.js';
@@ -7,6 +7,7 @@ import { go, Session, useLoad, useRoute } from './lib/hooks.js';
 import { shareSession } from './lib/phone.js';
 import Find from './Find.jsx';
 import { FeedbackProvider } from './ui.jsx';
+import { forgetForms } from './lib/drafts.js';
 import { ChangePassword, SignIn } from './pages/SignIn.jsx';
 
 /** After the server is updated, an open tab asks for screen files that no longer exist. Load the new version once, then go on. */
@@ -24,6 +25,7 @@ const pages = {
   '': screen(() => import('./pages/Today.jsx')), trips: screen(() => import('./pages/Trips.jsx')), orders: screen(() => import('./pages/Orders.jsx')),
   trucks: page(fleet, 'Trucks'), papers: page(fleet, 'Papers'), challans: page(fleet, 'Challans'), workshop: page(fleet, 'Workshop'), drivers: screen(() => import('./pages/Drivers.jsx')),
   invoices: page(money, 'Invoices'), payments: page(money, 'Payments'), hired: page(money, 'Hired'), bank: screen(() => import('./pages/Bank.jsx')),
+  shops: screen(() => import('./pages/Shops.jsx')), tolls: screen(() => import('./pages/Tolls.jsx')), save: screen(() => import('./pages/Leaks.jsx')),
   statistics: screen(() => import('./pages/Statistics.jsx')), reports: screen(() => import('./pages/Reports.jsx')), sheet: screen(() => import('./pages/Sheet.jsx')), settings: screen(() => import('./pages/Settings.jsx'))
 };
 const TripForm = page(() => import('./pages/Trips.jsx'), 'TripForm');
@@ -32,7 +34,7 @@ const DriverApp = screen(() => import('./driver/DriverApp.jsx'));
 const menu = [
   ['Every day', [['', 'Today', LayoutGrid, 'ops.view'], ['trips', 'Trips', Route, 'ops.view'], ['orders', 'Delivery orders', ClipboardList, 'ops.view']]],
   ['Fleet', [['trucks', 'Trucks', Truck, 'ops.view'], ['drivers', 'Drivers', IdCard, 'ops.view'], ['papers', 'Papers', FileCheck2, 'ops.view'], ['challans', 'Challans', ShieldAlert, 'ops.view'], ['workshop', 'Workshop', Wrench, 'ops.view']]],
-  ['Money', [['invoices', 'Invoices', ReceiptIndianRupee, 'money.view'], ['payments', 'Payments', Banknote, 'money.view'], ['hired', 'Hired trucks', Handshake, 'money.view'], ['bank', 'Bank and loans', Landmark, 'bank.view'], ['statistics', 'Statistics', ChartSpline, 'reports.view'], ['reports', 'Reports', BarChart3, 'reports.view']]],
+  ['Money', [['invoices', 'Invoices', ReceiptIndianRupee, 'money.view'], ['payments', 'Payments', Banknote, 'money.view'], ['hired', 'Hired trucks', Handshake, 'money.view'], ['shops', 'Pumps and shops', Fuel, 'cash.view'], ['tolls', 'FASTag tolls', Ticket, 'cash.view'], ['bank', 'Bank and loans', Landmark, 'bank.view'], ['save', 'Money to save', PiggyBank, 'reports.view'], ['statistics', 'Statistics', ChartSpline, 'reports.view'], ['reports', 'Reports', BarChart3, 'reports.view']]],
   ['Tools', [['sheet', 'Spreadsheet', Table2, 'ops.view'], ['settings', 'Settings', Settings, 'ops.view']]]
 ];
 
@@ -97,11 +99,12 @@ export default function App() {
   const accept = useCallback((result) => {
     if (result.token) setToken(result.token);
     remember(result.user);
+    forgetForms(result.user?.id); // someone else's half-typed forms never show
     shareSession(getToken());
     setUser(result.user);
     setMessage('');
   }, []);
-  const signOut = useCallback(() => { try { localStorage.removeItem('tms_trip_draft'); } catch { /* private window */ } setToken(null); remember(null); shareSession(null); setUser(null); go('/'); }, []);
+  const signOut = useCallback(() => { try { localStorage.removeItem('tms_trip_draft'); } catch { /* private window */ } forgetForms(); setToken(null); remember(null); shareSession(null); setUser(null); go('/'); }, []);
   useEffect(() => whenSignedOut((why) => { setToken(null); remember(null); shareSession(null); setUser(null); setMessage(why); }), []);
   useEffect(() => {
     if (!getToken()) return;

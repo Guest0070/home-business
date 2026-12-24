@@ -128,6 +128,9 @@ export function applyExportPreset(kind, rows, preset = 'standard') {
   return rows;
 }
 
+// Trips that have left the mine: the same ones as in Reports and in what parties owe.
+const left = "status IN ('in_transit', 'delivered', 'closed')";
+
 export async function loadDataset(kind, filters = {}) {
   if (kind === 'trip-profit') {
     const { where, values } = buildDateWhere('trip_date', filters);
@@ -141,9 +144,10 @@ export async function loadDataset(kind, filters = {}) {
         ROUND(SUM(freight), 2) AS freight,
         ROUND(SUM(total_expense), 2) AS expenses,
         ROUND(SUM(profit), 2) AS profit,
+        COALESCE((SELECT SUM(amount) FROM other_costs o WHERE o.vehicle_id = trip_financials.vehicle_id ${filters.from ? 'AND cost_date >= $1' : ''} ${filters.to ? `AND cost_date <= $${filters.from ? 2 : 1}` : ''}), 0) AS workshop_challans_tolls_shops,
         ROUND(SUM(distance_km), 2) AS distance_km
        FROM trip_financials
-       ${where ? `${where} AND status <> 'cancelled'` : "WHERE status <> 'cancelled'"}
+       ${where ? `${where} AND ${left}` : `WHERE ${left}`}
        GROUP BY vehicle_id, vehicle_no, ownership
        ORDER BY profit DESC`,
       values
@@ -162,7 +166,7 @@ export async function loadDataset(kind, filters = {}) {
         ROUND(SUM(distance_km) FILTER (WHERE diesel_litres > 0) / NULLIF(SUM(diesel_litres) FILTER (WHERE distance_km IS NOT NULL), 0), 2) AS mileage,
         COUNT(*) FILTER (WHERE abnormal_diesel)::INT AS abnormal_diesel_trips
        FROM trip_financials
-       ${where ? `${where} AND status <> 'cancelled'` : "WHERE status <> 'cancelled'"}
+       ${where ? `${where} AND ${left}` : `WHERE ${left}`}
        GROUP BY COALESCE(driver_id::text, driver_name), driver_id
        ORDER BY total_profit DESC, mileage DESC NULLS LAST`,
       values
@@ -175,7 +179,7 @@ export async function loadDataset(kind, filters = {}) {
       `SELECT lr_number, trip_date, vehicle_no, driver_name, mine_name, factory_name,
         distance_km, diesel_litres, mileage, abnormal_diesel
        FROM trip_financials
-       ${where ? `${where} AND status <> 'cancelled'` : "WHERE status <> 'cancelled'"}
+       ${where ? `${where} AND ${left}` : `WHERE ${left}`}
        ORDER BY abnormal_diesel DESC, trip_date DESC`,
       values
     ).then((result) => result.rows);
@@ -323,6 +327,9 @@ export async function loadDataset(kind, filters = {}) {
     invoices: ['invoice_date', "SELECT invoice_no, invoice_date, due_date, factory_name, buyer->>'gstin' AS gstin, status, gst_mode, gst_rate, taxable_amount, cgst, sgst, igst, total_amount, paid_amount, balance, payment_status FROM invoice_status"],
     'invoice-lines': ['invoice_date', 'SELECT i.invoice_no, i.invoice_date, i.status, i.factory_name, l.line_no, l.trip_date, l.lr_number, l.vehicle_no, l.from_name, l.to_name, l.tons, l.rate_per_ton, l.amount FROM invoice_lines l JOIN invoice_status i ON i.id = l.invoice_id'],
     'party-ledger': [null, 'SELECT factory_name, freight_billing, gst_billing, shortage_deductions, tds_deductions, payments_received, pending_balance, uninvoiced_freight, overdue_amount FROM party_ledger ORDER BY factory_name'],
+    'supplier-ledger': [null, 'SELECT name, kind, phone, gstin, opening_balance, bills, paid, discounts, balance, litres FROM supplier_ledger ORDER BY name'],
+    'supplier-entries': ['entry_date', 'SELECT e.entry_date, s.name AS supplier, e.kind, e.item, e.bill_no, v.vehicle_no, t.lr_number, e.litres, e.amount, e.reference_no, e.notes FROM supplier_entries e JOIN suppliers s ON s.id = e.supplier_id LEFT JOIN vehicles v ON v.id = e.vehicle_id LEFT JOIN trips t ON t.id = e.trip_id'],
+    tolls: ['paid_at::date', 'SELECT c.paid_at::date AS date, to_char(c.paid_at, \'HH24:MI\') AS time, v.vehicle_no, c.plaza, c.amount, t.lr_number, c.reference_no FROM toll_charges c JOIN vehicles v ON v.id = c.vehicle_id LEFT JOIN trips t ON t.id = c.trip_id'],
     'hire-ledger': [null, 'SELECT owner_name, owner_phone, trips, hire_total, paid, tds, deducted, balance FROM hire_ledger ORDER BY owner_name'],
     'driver-cash': [null, 'SELECT driver_name, phone, advances_given, cash_returned, trip_spend, challan_recovery, balance FROM driver_cash WHERE advances_given <> 0 OR balance <> 0 ORDER BY driver_name']
   }[kind];

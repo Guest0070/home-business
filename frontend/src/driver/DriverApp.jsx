@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { shrinkPhoto } from '../lib/api.js';
-import { date, money, tons } from '../lib/format.js';
+import { date, money, today, tons } from '../lib/format.js';
 import { useLoad, useSession } from '../lib/hooks.js';
 import { useOutbox, withWaiting } from '../lib/outbox.js';
 import { Button, Notice, Plate, useFeedback } from '../ui.jsx';
 
 const text = {
   hi: {
+    eway: 'ई-वे बिल', until: (d) => `${d} की रात तक चलेगा`, ewayEnds: 'आगे बढ़ने से पहले ऑफिस को फोन करें',
     hello: 'नमस्ते', out: 'बाहर निकलें', other: 'English', none: 'अभी कोई ट्रिप नहीं है। ऑफिस ट्रिप देगा तो यहाँ दिखेगी।', to: 'तक', planned: 'अगली ट्रिप', loading: 'लोडिंग चल रही है', in_transit: 'रास्ते में', startLoading: 'मैं खदान पहुँच गया', loadedQ: 'कितने टन लोड हुआ?', left: 'गाड़ी लोड हो गई, निकल रहा हूँ', receivedQ: 'पार्टी के यहाँ कितने टन उतरा?', delivered: 'माल उतर गया', slip: 'पर्ची देखकर भरें', photo: 'पर्ची की फोटो भेजें', sent: 'फोटो चली गई', photos: 'फोटो भेजी', stopped: 'गाड़ी रुक गई है', moving: 'गाड़ी फिर चल पड़ी', why: 'क्यों रुकी?', where: 'कहाँ? (गाँव, ढाबा, चौक)', send: 'ऑफिस को बताएँ', back: 'वापस', cash: 'मेरे पास ऑफिस का पैसा', owed: 'ऑफिस को मुझे देना है', past: 'पुरानी ट्रिप', call: 'ऑफिस को फोन करें', saved: 'ऑफिस को खबर हो गई', sure: 'पक्का?', yes: 'हाँ', details: 'हिसाब देखें', given: 'मिला', spent: 'खर्च', returned: 'वापस दिया', fine: 'चालान', refresh: 'दोबारा देखें', kept: 'सिग्नल नहीं है। फोन में सेव हो गया, सिग्नल आते ही अपने-आप चला जाएगा।', offline: 'सिग्नल नहीं है। यह पहले की जानकारी है।', waiting: (n) => `${n} जानकारी भेजना बाकी है`, tryNow: 'अभी भेजें', unsent: 'अभी कुछ जानकारी नहीं भेजी गई है। बाहर निकलने पर वह दोबारा इसी नंबर से आने पर ही जाएगी। फिर भी निकलें?',
     tooMuch: 'वज़न 0.1 से 200 टन के बीच होना चाहिए। पर्ची दोबारा देखें।', refused: 'ऑफिस ने यह नहीं माना', ok: 'ठीक है', did: { status: 'ट्रिप की जानकारी', halt: 'गाड़ी रुकने की जानकारी', photo: 'फोटो' },
     halts: { breakdown: 'गाड़ी खराब', rto_stop: 'RTO ने रोका', loading_delay: 'लोडिंग में देरी', unloading_delay: 'उतारने में देरी', other: 'और कोई वजह' }
   },
   en: {
+    eway: 'E-way bill', until: (d) => `Valid until midnight, ${d}`, ewayEnds: 'Call the office before you drive on',
     hello: 'Hello', out: 'Sign out', other: 'हिन्दी', none: 'No trip right now. It shows here when the office gives you one.', to: 'to', planned: 'Next trip', loading: 'Loading', in_transit: 'On the road', startLoading: 'I have reached the mine', loadedQ: 'How many tons were loaded?', left: 'Loaded, I am leaving', receivedQ: 'How many tons were unloaded?', delivered: 'Unloaded at the party', slip: 'Copy it from the slip', photo: 'Send photo of the slip', sent: 'Photo sent', photos: 'photos sent', stopped: 'My truck has stopped', moving: 'Moving again', why: 'Why did it stop?', where: 'Where? (village, dhaba, crossing)', send: 'Tell the office', back: 'Go back', cash: 'Office cash with me', owed: 'The office owes me', past: 'Past trips', call: 'Call the office', saved: 'The office has been told', sure: 'Are you sure?', yes: 'Yes', details: 'See details', given: 'Given', spent: 'Spent', returned: 'Given back', fine: 'Challan', refresh: 'Check again', kept: 'No signal. Saved on the phone, it goes by itself when the signal is back.', offline: 'No signal. This is what the phone knew last.', waiting: (n) => `${n} ${n === 1 ? 'update' : 'updates'} waiting to go`, tryNow: 'Send now', unsent: 'Some updates have not reached the office. If you sign out they go only after you sign in with this number again. Sign out anyway?',
     tooMuch: 'The weight must be between 0.1 and 200 tons. Look at the slip again.', refused: 'The office did not accept this', ok: 'OK', did: { status: 'Trip update', halt: 'Truck stopped', photo: 'Photo' },
     halts: { breakdown: 'Breakdown', rto_stop: 'Stopped by RTO', loading_delay: 'Waiting to load', unloading_delay: 'Waiting to unload', other: 'Another reason' }
@@ -28,6 +30,7 @@ function Job({ trip, t, run, busy }) {
     <section className="job">
       <span className="quiet">{t[trip.status]}, {date(trip.trip_date)}</span><Plate no={trip.vehicle_no} />
       <p className="way">{trip.mine_name || '–'} <small style={{ display: 'inline' }}>{t.to}</small> {trip.factory_name || '–'}<small>{[trip.lr_number, trip.distance_km && `${Number(trip.distance_km)} km`, trip.weight_tons && tons(trip.weight_tons)].filter(Boolean).join(', ')}</small></p>
+      {trip.eway_bill_no && ['loading', 'in_transit'].includes(trip.status) && <div className={`eway${trip.eway_valid_until && trip.eway_valid_until <= today() ? ' ends' : ''}`}><span>{t.eway}</span><b>{trip.eway_bill_no.replace(/(\d{4})(?=\d)/g, '$1 ')}</b>{trip.eway_valid_until && <small>{t.until(date(trip.eway_valid_until))}{trip.eway_valid_until <= today() ? `. ${t.ewayEnds}` : ''}</small>}</div>}
       {trip.notes && <Notice tone="blue">{trip.notes}</Notice>}
       {trip.halt ? <><Notice>{t.halts[trip.halt.halt_type]}</Notice><Button kind="primary" className="big" disabled={busy} onClick={() => run('halt/end')}>{t.moving}</Button></> : halt ? (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); run('halt', halt); }}><label className="field"><span>{t.why}</span><select value={halt.halt_type} onChange={(e) => setHalt({ ...halt, halt_type: e.target.value })}>{Object.entries(t.halts).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label><label className="field"><span>{t.where}</span><input value={halt.location} maxLength={200} onChange={(e) => setHalt({ ...halt, location: e.target.value })} /></label><Button kind="danger" className="big" type="submit" disabled={busy}>{t.send}</Button><Button onClick={() => setHalt(null)}>{t.back}</Button></form>

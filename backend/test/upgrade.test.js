@@ -38,6 +38,7 @@ test('a database from the old version upgrades without losing anything', async (
   assert.deepEqual((await one('SELECT status::text AS s FROM drivers ORDER BY name')).map((r) => r.s), ['available', 'on_duty']);
   assert.equal(Number((await one("SELECT pending_balance AS b FROM party_ledger WHERE factory_name = 'New Party'"))[0].b), 500, 'return freight now reaches a ledger');
   assert.equal(Number((await one('SELECT current_balance AS b FROM bank_account_balances'))[0].b), 1500, 'the lost bank entry is back, and an entry written twice is left for a person to judge');
+  assert.deepEqual((await one('SELECT from_old_books AS o FROM payments')).map((r) => r.o), [true, true], 'money from before invoices does not pay new ones by itself');
   assert.equal((await one("SELECT hired_owner FROM trips WHERE lr_number = 'M0'"))[0].hired_owner, 'IDLE1');
   assert.equal(Number((await one('SELECT SUM(total_expense) AS t FROM trip_financials'))[0].t), 300);
 });

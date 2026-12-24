@@ -1,6 +1,7 @@
 import { today } from '../config/env.js';
 import { ApiError } from '../utils/apiError.js';
 import { recordDriverStatus, syncAssignments } from './driverStatus.js';
+import { releaseCosts } from './tripCosts.js';
 
 const given = (value) => value !== undefined && value !== null && String(value).trim() !== '';
 const active = ['loading', 'in_transit'];
@@ -168,7 +169,7 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
     return_party_id: returnParty?.id || null, return_party_name: returnParty?.name || null,
     return_from_name: pick('return_from_name'), return_to_name: pick('return_to_name'),
     return_weight_tons: pick('return_weight_tons'), return_rate_per_ton: pick('return_rate_per_ton'), return_notes: pick('return_notes'),
-    notes: pick('notes')
+    notes: pick('notes'), goods: pick('goods'), eway_bill_no: pick('eway_bill_no'), eway_valid_until: pick('eway_valid_until')
   };
   if (Number(row.return_weight_tons) * Number(row.return_rate_per_ton) > 0 && !row.return_party_id) {
     throw new ApiError(400, 'Choose who pays for the return load, so it reaches their account');
@@ -211,6 +212,7 @@ export async function moveTrip(client, id, { status, weight_tons: weight, receiv
     if (billed.rows[0]) throw new ApiError(409, `This trip is on invoice ${billed.rows[0].invoice_no}. Cancel the invoice first.`);
     const cut = await client.query("SELECT 1 FROM payments WHERE trip_id = $1 AND payment_type = 'shortage_deduction' LIMIT 1", [id]);
     if (cut.rows[0]) throw new ApiError(409, 'A shortage deduction is recorded for this trip. Delete it under Payments first.');
+    await releaseCosts(client, id);
   }
   const newWeight = given(weight) ? Number(weight) : trip.weight_tons;
   if (status === 'closed' && !(Number(newWeight) > 0)) throw new ApiError(400, 'Enter the loaded weight before closing the trip');

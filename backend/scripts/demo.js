@@ -1,6 +1,6 @@
 // Fills an EMPTY database with made-up trucks, trips and bills so you can try the app.
 import '../src/config/env.js';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { today } from '../src/config/env.js';
 import { pool, query, withTransaction } from '../src/config/db.js';
@@ -139,6 +139,37 @@ try {
     for (const back of [60, 95, 140, 180, 230, 290, 350]) await insertRow(c, 'maintenance_jobs', { vehicle_id: pick(trucks.slice(0, 23)).id, opened_on: day(-back), closed_on: day(-back + 1), category: pick(['repair', 'tyres', 'service']), description: pick(['Brake work', 'Tyre change', 'Service']), parts_cost: between(8, 60) * 1000, vendor: 'Sharma Motors', created_by: owner.id });
     const loan = await insertRow(c, 'bank_loans', { bank_account_id: bank.id, loan_name: 'Four tippers', lender_name: 'Demo Finance', principal_amount: 9200000, outstanding_amount: 6100000, emi_amount: 218000, interest_rate: 10.5, next_due_date: day(4) });
     for (let i = 0; i < 6; i += 1) await insertRow(c, 'bank_loan_installments', { loan_id: loan.id, due_date: day(4 + i * 30), amount: 218000 });
+    // Pumps on credit, FASTag tolls and e-way bills. The slips and tolls are the ones already counted in the trips above.
+    const pumps = [];
+    for (const [name, phone, opening] of [['Jai Ambe Fuels, Korba', '9000000401', 84000], ['Highway Service Station', '9000000402', 0]]) pumps.push(await insertRow(c, 'suppliers', { name, kind: 'pump', phone, opening_balance: opening }));
+    const tyres = await insertRow(c, 'suppliers', { name: 'Raipur Tyre House', kind: 'tyres', phone: '9000000403', opening_balance: 0 });
+    await insertRow(c, 'suppliers', { name: 'Sharma Motors', kind: 'workshop', phone: '9000000404', opening_balance: 0 });
+    const recent = (await c.query("SELECT t.id, t.trip_date, t.vehicle_id, t.status, t.loaded_at, t.delivered_at, t.distance_km, e.diesel_litres, e.diesel_cost, e.toll, v.ownership FROM trips t JOIN expenses e ON e.trip_id = t.id JOIN vehicles v ON v.id = t.vehicle_id WHERE t.trip_date >= $1 ORDER BY t.trip_date, t.lr_number", [day(-60)])).rows;
+    const batch = randomUUID();
+    const plazas = ['Bagdeva', 'Lohara', 'Tarpongi', 'Bilaspur Bypass', 'Chapa', 'Raigarh Road'];
+    const toll = (trip, vehicleId, at, plaza, amount) => insertRow(c, 'toll_charges', { vehicle_id: vehicleId, trip_id: trip, paid_at: at, plaza, amount, reference_no: `FT${between(1e9, 9e9)}`, cost_on: trip ? 'trip' : 'truck', line_hash: randomUUID(), batch_id: batch, created_by: owner.id });
+    let slip = 7100;
+    for (const t of recent) {
+      const ends = new Date(`${t.trip_date}T00:00:00Z`);
+      ends.setUTCDate(ends.getUTCDate() + Math.ceil(Number(t.distance_km) / 200));
+      await c.query('UPDATE trips SET eway_bill_no = $2, eway_valid_until = $3 WHERE id = $1 AND status <> \'closed\' AND status <> \'planned\'', [t.id, `6${between(1e10, 9.9e10)}`, ends.toISOString().slice(0, 10)]);
+      if (t.ownership === 'market' || t.status === 'planned') continue;
+      if (Number(t.diesel_cost) > 0 && rnd() < 0.8) await insertRow(c, 'supplier_entries', { supplier_id: pumps[rnd() < 0.65 ? 0 : 1].id, kind: 'bill', item: 'diesel', entry_date: t.trip_date, vehicle_id: t.vehicle_id, trip_id: t.id, on_trip: true, litres: t.diesel_litres, amount: t.diesel_cost, bill_no: String(slip += between(1, 6)), created_by: owner.id });
+      if (t.loaded_at && Number(t.toll) > 0) {
+        const start = new Date(t.loaded_at).getTime(); const stop = Math.min(t.delivered_at ? new Date(t.delivered_at).getTime() : Date.now(), Date.now());
+        const first = Math.round(Number(t.toll) * 0.55);
+        if (stop > start) for (const [part, amount] of [[0.3, first], [0.75, Number(t.toll) - first]]) await toll(t.id, t.vehicle_id, new Date(start + (stop - start) * part), pick(plazas), amount);
+      }
+    }
+    for (const [back, i] of [[34, 5], [33, 5], [26, 12], [17, 5], [9, 20]]) await toll(null, trucks[i].id, new Date(`${day(-back)}T23:40:00+05:30`), pick(plazas), pick([165, 290, 340]));
+    for (const minute of ['10', '14']) await toll(null, trucks[14].id, new Date(`${day(-13)}T06:${minute}:00+05:30`), 'Lohara', 340);
+    for (const [pump, back, share] of [[0, 32, 0.4], [0, 14, 0.3], [1, 21, 0.6]]) {
+      const taken = Number((await c.query("SELECT SUM(amount) AS s FROM supplier_entries WHERE supplier_id = $1 AND kind = 'bill'", [pumps[pump].id])).rows[0].s);
+      await insertRow(c, 'supplier_entries', { supplier_id: pumps[pump].id, kind: 'payment', entry_date: day(-back), amount: Math.round(taken * share / 1000) * 1000, reference_no: `UTR${between(100000, 999999)}`, created_by: owner.id });
+    }
+    await insertRow(c, 'supplier_entries', { supplier_id: tyres.id, kind: 'bill', item: 'tyres', entry_date: day(-6), vehicle_id: trucks[8].id, amount: 38500, bill_no: 'RT-219', created_by: owner.id });
+    await c.query("UPDATE trips SET eway_valid_until = $1 WHERE id = (SELECT id FROM trips WHERE status = 'in_transit' ORDER BY id DESC LIMIT 1)", [today()]);
+    await c.query("UPDATE company_settings SET lr_terms = 'Goods are carried at the owner''s risk. Report any shortage on the day of unloading.'");
     const busy = (await c.query("SELECT driver_id FROM trips WHERE status = 'in_transit' LIMIT 1")).rows[0];
     if (busy) await user('Demo Driver', null, 'driver', { phone: '9000000999', driver_id: busy.driver_id });
     await c.query('DELETE FROM audit_log');

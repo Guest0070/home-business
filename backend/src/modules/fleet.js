@@ -84,9 +84,10 @@ vehicleRoutes.get('/:id', validate(idParam), handle(async (req) => {
     query('SELECT id, trip_date, lr_number, status, driver_name, mine_name, factory_name, weight_tons FROM trip_financials WHERE vehicle_id = $1 ORDER BY trip_date DESC, created_at DESC LIMIT 15', [vehicle.id]),
     can(req.user, 'money.view') ? query(
       `SELECT (SELECT COUNT(*)::INT FROM trips WHERE vehicle_id = $1 AND status <> 'cancelled' AND trip_date > CURRENT_DATE - 90) AS trips,
-        (SELECT COALESCE(SUM(profit), 0) FROM trip_financials WHERE vehicle_id = $1 AND status <> 'cancelled' AND trip_date > CURRENT_DATE - 90) AS trip_profit,
-        (SELECT COALESCE(SUM(total_cost), 0) FROM maintenance_jobs WHERE vehicle_id = $1 AND opened_on > CURRENT_DATE - 90) AS workshop,
-        (SELECT COALESCE(SUM(paid_amount), 0) FROM traffic_challans WHERE vehicle_id = $1 AND status = 'paid' AND NOT recover_from_driver AND paid_on > CURRENT_DATE - 90) AS challans`, [vehicle.id]) : { rows: [null] }
+        (SELECT COALESCE(SUM(profit), 0) FROM trip_financials WHERE vehicle_id = $1 AND status IN ('in_transit', 'delivered', 'closed') AND trip_date > CURRENT_DATE - 90) AS trip_profit,
+        (SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE vehicle_id = $1 AND kind = 'workshop' AND cost_date > CURRENT_DATE - 90) AS workshop,
+        (SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE vehicle_id = $1 AND kind = 'challans' AND cost_date > CURRENT_DATE - 90) AS challans,
+        (SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE vehicle_id = $1 AND kind IN ('tolls', 'shops') AND cost_date > CURRENT_DATE - 90) AS other`, [vehicle.id]) : { rows: [null] }
   ]);
   return { ...vehicle, papers: papers.rows, jobs: jobs.rows, challans: challans.rows, trips: trips.rows, last90: totals.rows[0] };
 }));
@@ -265,7 +266,7 @@ export const maintenanceRoutes = Router();
 const jobShape = {
   vehicle_id: f.uuid(), opened_on: f.date(), closed_on: f.optDate(), category: z.enum(['service', 'repair', 'tyres', 'battery', 'accident', 'body', 'other']).default('repair'),
   description: f.text(1000, 2), vendor: f.optText(160), odometer_km: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.number().int().min(0).max(5e6).optional()),
-  parts_cost: f.number0(), labour_cost: f.number0(), off_road: f.bool(true), next_due_date: f.optDate(), bill_no: f.optText(80), bank_account_id: f.optUuid()
+  parts_cost: f.number0(), labour_cost: f.number0(), off_road: f.bool(true), next_due_date: f.optDate(), bill_no: f.optText(80), bank_account_id: f.optUuid(), supplier_id: f.optUuid()
 };
 async function syncWorkshop(client, vehicleId) {
   const open = await client.query('SELECT 1 FROM maintenance_jobs WHERE vehicle_id = $1 AND closed_on IS NULL AND off_road LIMIT 1', [vehicleId]);
@@ -277,6 +278,7 @@ async function syncWorkshop(client, vehicleId) {
 }
 async function saveJob(client, input, user, id = null) {
   const { bank_account_id: accountId, ...row } = input;
+  if (accountId && row.supplier_id) throw new ApiError(400, 'Choose either the bank it was paid from or the shop it is owed to, not both');
   if (row.closed_on && row.closed_on < row.opened_on) throw new ApiError(400, 'The finish date is before the start date');
   const before = id ? (await client.query('SELECT vehicle_id FROM maintenance_jobs WHERE id = $1', [id])).rows[0] : null;
   const saved = id ? await updateRow(client, 'maintenance_jobs', id, { ...row, updated_at: new Date() }, 'Job') : await insertRow(client, 'maintenance_jobs', { ...row, created_by: user.id });

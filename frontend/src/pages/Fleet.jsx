@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
+import { readChallans } from '../lib/paste.js';
 import { copyText } from '../lib/phone.js';
 import { addDays, date, fullDate, money, moneyShort, number, papers, route, stages, today, tons, words } from '../lib/format.js';
 import { go, useCan, useLoad, useRoute } from '../lib/hooks.js';
@@ -36,7 +37,7 @@ function TruckDetail({ id }) {
           {v.dispatch_compliance_status !== 'clear' && <Notice tone={v.dispatch_compliance_status === 'blocked' ? 'red' : 'amber'}>{v.dispatch_compliance_reason}. {v.dispatch_compliance_status === 'blocked' && 'It cannot start a trip until the new paper is added.'}</Notice>}
           <Panel><Facts items={[['Now', v.current_trip_id ? <a key="a" href={`#/trips/${v.current_trip_id}`}>{stages[v.current_trip_status]}, {route(v.current_from, v.current_to)}</a> : v.status === 'repair' ? 'In workshop' : v.idle_days > 0 ? `Free for ${v.idle_days} days` : 'Free'], ['Carries', tons(v.capacity_tons)], ['Chassis ends in', v.chassis_last5],
             ['GPS', v.gps_provider || v.gps_vehicle_ref ? <a key="g" target="_blank" rel="noreferrer" href="https://wheelseye.com/portal/">{[v.gps_provider, v.gps_vehicle_ref].filter(Boolean).join(', ')}</a> : '–'], ['Unpaid challans', v.pending_challans ? `${v.pending_challans}, ${money(v.pending_challan_amount)}` : 'None', v.pending_challans ? 'red' : ''],
-            v.last90 && ['Last 90 days, after repairs and challans', money(v.last90.trip_profit - v.last90.workshop - v.last90.challans)], v.last90 && ['Trips in 90 days', v.last90.trips]]} />{v.notes && <p style={{ marginTop: 12 }}>{v.notes}</p>}
+            v.last90 && ['Last 90 days, after repairs and challans', money(v.last90.trip_profit - v.last90.workshop - v.last90.challans - Number(v.last90.other || 0))], v.last90 && ['Trips in 90 days', v.last90.trips]]} />{v.notes && <p style={{ marginTop: 12 }}>{v.notes}</p>}
             {can('fleet.write') && !v.current_trip_id && v.is_active && v.status !== 'repair' && <div className="actions" style={{ marginTop: 14 }}>{v.status === 'standby' ? <Button onClick={() => status('available', 'Truck is free')}>Take off standby</Button> : <Button onClick={() => status('standby', 'Truck is on standby')}>Keep on standby</Button>}<Button kind="quiet" onClick={async () => { if (await confirm({ title: `Remove ${v.vehicle_no}?`, body: 'If it has any history it is archived, not deleted.', action: 'Remove truck' }) && await attempt(() => api.del(`/vehicles/${id}`))) go('/trucks'); }}>Remove truck</Button></div>}</Panel>
           <div className="cols cols-2">
             <Panel title="Papers" actions={can('fleet.write') && <Button onClick={() => setOpen({ paper: {} })}>Add paper</Button>} flush><Table rows={v.papers.filter((p) => p.status !== 'completed')} empty="No papers added. Add the insurance, fitness, permit and PUC dates to get reminders." onRow={can('fleet.write') ? (p) => setOpen({ paper: p }) : undefined} columns={[{ key: 'a', label: 'Paper', render: (p) => <>{papers[p.document_type]}<small>{p.reference_no}</small></> }, { key: 'b', label: 'Expires', render: (p) => fullDate(p.due_date) }, { key: 'c', label: 'State', render: (p) => <Tag value={p.reminder_state} tone={p.reminder_state === 'overdue' ? 'red' : undefined}>{p.reminder_state === 'overdue' ? 'Expired' : undefined}</Tag> }]} /></Panel>
@@ -161,27 +162,11 @@ function PaperLoader({ paper, ...rest }) {
 }
 
 // ================================================================ challans
-// Excel puts tabs between columns. Without them commas separate, so the ones inside an amount like 12,500 come out first.
-const cellsOf = (line) => (line.includes('\t') ? line.split('\t') : line.replace(/(^|[\s,;₹.])(\d{1,3}(?:,\d{2,3})*,\d{3})(?!\d)/g, (_all, before, n) => before + n.replaceAll(',', '')).split(/\s*[,;]\s*|\s{2,}/));
-const amountIn = (cell) => { const n = cell.replace(/₹|rs\.?|[,\s]|\/-?$/gi, ''); return /^\d{2,7}(\.\d+)?$/.test(n) ? n : ''; };
-const readPaste = (text) => text.split('\n').map((line) => cellsOf(line).map((c) => c.trim())).filter((c) => c.length >= 3 && c.some((x) => /\d/.test(x))).map((cells) => {
-  const row = { challan_no: '', vehicle_no: '', offence_date: '', amount: '', offence: '' };
-  for (const c of cells) {
-    const d = c.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
-    if (!row.vehicle_no && /^[A-Z]{2}[\s-]?\d{1,2}[\s-]?[A-Z]{0,3}[\s-]?\d{3,4}$/i.test(c)) row.vehicle_no = c.toUpperCase();
-    else if (!row.offence_date && (d || /^\d{4}-\d{2}-\d{2}/.test(c))) row.offence_date = d ? `${d[3].length === 2 ? '20' : ''}${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}` : c.slice(0, 10);
-    else if (!row.amount && amountIn(c)) row.amount = amountIn(c);
-    else if (!row.challan_no && /\d/.test(c) && /^[\w/-]{5,}$/.test(c)) row.challan_no = c;
-    else if (!row.offence) row.offence = c;
-  }
-  return row;
-});
-
 function PasteChallans({ onClose, onSaved }) {
   const [text, setText] = useState('');
   const [result, setResult] = useState(null);
   const [problem, setProblem] = useState('');
-  const rows = useMemo(() => readPaste(text), [text]);
+  const rows = useMemo(() => readChallans(text), [text]);
   const save = async () => { try { setProblem(''); setResult(await api.post('/challans/bulk', { rows })); } catch (e) { setProblem(e.message); } };
   if (result) return <Dialog title={`${result.added} challans added`} onClose={onSaved} foot={<Button kind="primary" onClick={onSaved}>Done</Button>}>{result.skipped.length > 0 ? <Table rows={result.skipped} rowKey={(r) => r.row} columns={[{ key: 'row', label: 'Row' }, { key: 'challan_no', label: 'Challan' }, { key: 'reason', label: 'Left out because' }]} /> : <p>All rows were saved.</p>}</Dialog>;
   return (
@@ -248,16 +233,17 @@ export function Challans() {
 
 // ================================================================ workshop
 const kinds = [['service', 'Service'], ['repair', 'Repair'], ['tyres', 'Tyres'], ['battery', 'Battery'], ['accident', 'Accident'], ['body', 'Body work'], ['other', 'Other']];
+const shopOptions = (list = [], job) => { const all = list.map((s) => [s.id, s.name]); if (job.supplier_id && !list.some((s) => s.id === job.supplier_id)) all.push([job.supplier_id, job.supplier_name || 'Archived shop']); return all; };
 export function JobForm({ job = {}, onClose, onSaved }) {
   const can = useCan();
-  const lists = useMasters('vehicles', can('bank.write') && 'banks');
+  const lists = useMasters('vehicles', can('bank.write') && 'banks', can('cash.view') && 'shops');
   const { toast, attempt, confirm } = useFeedback();
   if (!lists) return null;
   return (
-    <FormDialog title={job.id ? 'Workshop job' : 'New workshop job'} note={job.vehicle_no} onClose={onClose} initial={{ opened_on: today(), category: 'repair', off_road: true, vehicle_id: job.vehicle_id || '', ...(job.id && { ...editable(job, ['opened_on', 'closed_on', 'category', 'description', 'vendor', 'odometer_km', 'next_due_date', 'bill_no', 'bank_account_id']), parts_cost: Number(job.parts_cost) || '', labour_cost: Number(job.labour_cost) || '', off_road: job.off_road }) }}
+    <FormDialog title={job.id ? 'Workshop job' : 'New workshop job'} note={job.vehicle_no} onClose={onClose} initial={{ opened_on: today(), category: 'repair', off_road: true, vehicle_id: job.vehicle_id || '', ...(job.id && { ...editable(job, ['opened_on', 'closed_on', 'category', 'description', 'vendor', 'odometer_km', 'next_due_date', 'bill_no', 'bank_account_id', 'supplier_id']), parts_cost: Number(job.parts_cost) || '', labour_cost: Number(job.labour_cost) || '', off_road: job.off_road }) }}
       fields={(f) => [!job.id && { name: 'vehicle_id', label: 'Truck', type: 'picker', required: true, options: truckOptions(lists.vehicles) }, { name: 'category', label: 'Kind of work', type: 'select', options: kinds }, { name: 'description', label: 'What is being done', required: true, wide: true }, { name: 'opened_on', label: 'Went in on', type: 'date', required: true }, { name: 'closed_on', label: 'Finished on', type: 'date', hint: 'Fill this to put the truck back on the road' },
         { name: 'off_road', label: 'The truck cannot run until this is finished', type: 'check' }, { name: 'parts_cost', label: 'Parts', type: 'money' }, { name: 'labour_cost', label: 'Labour', type: 'money', hint: `Total ${money(Number(f.parts_cost) + Number(f.labour_cost))}` }, { name: 'vendor', label: 'Workshop or shop' }, { name: 'bill_no', label: 'Bill number' }, { name: 'odometer_km', label: 'Odometer, km', type: 'number' },
-        { name: 'next_due_date', label: 'Next due on', type: 'date', hint: 'You get a reminder a week before' }, can('bank.write') && { name: 'bank_account_id', label: 'Paid from', type: 'select', blank: 'Cash, or not paid yet', options: bankOptions(lists.banks) }]}
+        { name: 'next_due_date', label: 'Next due on', type: 'date', hint: 'You get a reminder a week before' }, (lists.shops?.length > 0 || f.supplier_id) && { name: 'supplier_id', label: 'On credit from', type: 'select', blank: 'Not on credit', options: shopOptions(lists.shops, job), hint: 'The cost is added to what you owe them', then: (v) => (v ? { bank_account_id: '' } : {}) }, can('bank.write') && !f.supplier_id && { name: 'bank_account_id', label: 'Paid from', type: 'select', blank: 'Cash, or not paid yet', options: bankOptions(lists.banks) }]}
       onSave={async (f) => { if (job.id) await api.put(`/maintenance/${job.id}`, { ...f, vehicle_id: job.vehicle_id }); else await api.post('/maintenance', f); toast(f.closed_on ? 'Job finished' : 'Job saved'); onSaved(); }}>
       {job.id && <div className="wide stack"><Files type="maintenance" id={job.id} canAdd label="Bills and photos" /><div><Button kind="quiet" onClick={async () => { if (await confirm({ title: 'Delete this job?', body: 'Its cost stops counting against the truck.', action: 'Delete job' }) && await attempt(() => api.del(`/maintenance/${job.id}`))) onSaved(); }}>Delete this job</Button></div></div>}
     </FormDialog>

@@ -27,6 +27,9 @@ export async function loadAlerts(user) {
     query(`SELECT * FROM (SELECT DISTINCT ON (j.vehicle_id, j.category) j.id, j.vehicle_id, j.next_due_date, j.category, v.vehicle_no, j.next_due_date - CURRENT_DATE AS days FROM maintenance_jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE v.is_active ORDER BY j.vehicle_id, j.category, j.opened_on DESC) x WHERE next_due_date <= CURRENT_DATE + 7 ORDER BY next_due_date`)
       .then((r) => r.rows.map((x) => ({ kind: 'service', severity: x.days < -7 ? 'high' : 'medium', id: x.id, vehicle_no: x.vehicle_no, title: `Next ${x.category} was due ${inDays(x.days)}`.replace(/was due (today|in)/, 'is due $1'), detail: x.next_due_date, link: '#/workshop' })))
   ];
+  jobs.push(query(`SELECT t.id, t.lr_number, t.driver_name, t.eway_bill_no, t.eway_valid_until, t.eway_valid_until - CURRENT_DATE AS days, v.vehicle_no FROM trips t JOIN vehicles v ON v.id = t.vehicle_id
+      WHERE t.status IN ('loading', 'in_transit') AND t.eway_valid_until <= CURRENT_DATE + 1 ORDER BY t.eway_valid_until`)
+    .then((r) => r.rows.map((x) => ({ kind: 'eway', severity: x.days <= 0 ? 'high' : 'medium', id: `${x.id}-${x.eway_valid_until}`, vehicle_no: x.vehicle_no, title: `E-way bill ${x.days < 0 ? `ended ${inDays(x.days)}` : x.days === 0 ? 'ends tonight' : 'ends tomorrow night'}`, detail: [x.driver_name, x.lr_number, 'extend it before the truck moves on'].filter(Boolean).join(', '), link: `#/trips/${x.id}` }))));
   if (money) {
     jobs.push(query("SELECT id, invoice_no, factory_name, balance, days_overdue FROM invoice_status WHERE payment_status = 'overdue' ORDER BY days_overdue DESC")
       .then((r) => r.rows.map((x) => ({ kind: 'invoice', severity: x.days_overdue > 30 ? 'high' : 'medium', id: x.id, title: `${x.factory_name} owes ₹${Number(x.balance).toLocaleString('en-IN')}`, detail: `${x.invoice_no}, ${x.days_overdue} days late`, link: `#/invoices/${x.id}` }))));

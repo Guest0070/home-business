@@ -21,7 +21,7 @@ function parseDirection(value) {
   throw new Error('direction must be credit or debit');
 }
 
-function parseCsv(text) {
+export function parseCsv(text) {
   const rows = [];
   let current = '';
   let row = [];
