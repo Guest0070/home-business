@@ -142,7 +142,7 @@ frontend/src/ui.jsx     shared buttons, forms and tables
 
 Things that have gone wrong before, so check them when you change something:
 
-- **One screen test for each import.** Server tests passed for months while two import dialogs asked for the wrong address. `ImportDialog` posts to `base` and `base/preview`.
+- **One screen test for each import.** Server tests passed while two import dialogs asked for the wrong address. `ImportDialog` posts to `base` and `base/preview`.
 - **Lock before you add up.** Anything that reads trips, invoices or payments and then writes money locks them first, in this order: party, then trips, then payments.
 - **Rules that protect money live in the database** (`guard_trip`, `guard_expense`), because forms, the spreadsheet, Excel and Google all write to the same tables. In a `BEFORE` trigger, computed columns such as `freight` are still empty, so leave them out of comparisons.
 - **A form that saves a whole record sends back the `updated_at` it opened with**, so an old form cannot undo a newer change.
