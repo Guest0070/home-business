@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { shrinkPhoto } from '../lib/api.js';
+import { Lorry, still, Tick } from '../motion.jsx';
 import { date, money, today, tons } from '../lib/format.js';
 import { useLoad, useSession } from '../lib/hooks.js';
 import { useOutbox, withWaiting } from '../lib/outbox.js';
@@ -55,6 +56,8 @@ export default function DriverApp() {
   const cash = useLoad(showCash ? '/me/cash' : null);
   const { toast, confirm } = useFeedback();
   const [busy, setBusy] = useState(false);
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => { if (!arrived) return undefined; const end = setTimeout(() => setArrived(0), 1900); return () => clearTimeout(end); }, [arrived]);
   const t = text[lang];
   const { reload } = load;
   const refusedNow = useRef(false);
@@ -66,7 +69,7 @@ export default function DriverApp() {
   const run = (tripId) => async (what, body, file) => {
     setBusy(true);
     refusedNow.current = false;
-    try { const sent = await outbox.add(`/me/trips/${tripId}/${what}`, body, file); if (sent) { if (!refusedNow.current) toast(file ? t.sent : t.saved); } else toast(t.kept); } catch (error) { toast(error.message, 'red'); }
+    try { const sent = await outbox.add(`/me/trips/${tripId}/${what}`, body, file); if (sent) { if (!refusedNow.current) { toast(file ? t.sent : t.saved); if (body?.status === 'delivered') setArrived((n) => n + 1); } } else toast(t.kept); } catch (error) { toast(error.message, 'red'); }
     setBusy(false);
   };
   const leave = async () => { if (!outbox.jobs.length || await confirm({ title: t.waiting(outbox.jobs.length), body: t.unsent, action: t.out })) signOut(); };
@@ -79,6 +82,7 @@ export default function DriverApp() {
   const kinds = { advance: t.given, returned: t.returned, spent: t.spent, challan: t.fine };
   return (
     <div className="drv" lang={lang}>
+      {arrived > 0 && !still() && <div key={arrived} className="arrived" aria-hidden="true"><Tick /><Lorry rolling /></div>}
       <header><strong>{t.hello}, {user.name}</strong><button type="button" onClick={swap}>{t.other}</button></header>
       <main>
         {load.error && <Notice tone={load.error.offline ? 'amber' : 'red'}>{load.error.offline ? t.offline : load.error.message}</Notice>}

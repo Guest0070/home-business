@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Count } from '../motion.jsx';
 import { Bars, DayGrid, MonthBars, TruckDots } from '../charts.jsx';
 import { queryString } from '../lib/api.js';
 import { date, haltTypes, money, moneyShort, number, route, tons } from '../lib/format.js';
@@ -42,7 +43,7 @@ export default function Statistics() {
         const freight = s.parties.reduce((sum, p) => sum + Number(p.freight), 0);
         if (!months.length) return <Panel><Empty>Statistics appear here once you have trips.</Empty></Panel>;
         return <div className="stack">
-          <div><div className="figures figures-5">{headline.map(([k, l, show, good]) => <div key={k}><span>{l}</span><strong>{known(s.now[k], show)}</strong>{s.earlier && <Change now={s.now[k]} before={s.earlier[k]} good={good} was={totals.includes(k) ? null : show} />}</div>)}</div>
+          <div><div className="figures figures-5">{headline.map(([k, l, show, good]) => <div key={k}><span>{l}</span><strong><Count id={`stats.${k}`}>{known(s.now[k], show)}</Count></strong>{s.earlier && <Change now={s.now[k]} before={s.earlier[k]} good={good} was={totals.includes(k) ? null : show} />}</div>)}</div>
             <p className="quiet compare">{s.earlier ? `Compared with the ${s.days} days before, ${date(s.before.from)} to ${date(s.before.to)}.` : `There are no trips in the ${s.days} days before this, so there is nothing to compare with.`}</p></div>
 
           <div className="cols cols-wide"><Panel title="Month by month" actions={<select aria-label="What to show" value={measure} onChange={(e) => setMeasure(e.target.value)}>{measures.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}>

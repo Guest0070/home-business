@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { inApp } from '../lib/phone.js';
+import { Lorry } from '../motion.jsx';
 import { Button, Notice } from '../ui.jsx';
 
 function useSubmit(work) {
@@ -15,6 +16,8 @@ function useSubmit(work) {
 }
 const Input = ({ label, hint, ...rest }) => <label className="field"><span>{label}</span><input {...rest} />{hint && <small>{hint}</small>}</label>;
 
+const Highway = () => <div className="highway" aria-hidden="true"><i /><Lorry rolling /><Lorry rolling /></div>;
+
 export function SignIn({ onDone, message }) {
   const [setup, setSetup] = useState(false);
   useEffect(() => { api.get('/auth/setup').then((r) => setSetup(r.needed)).catch(() => {}); }, []);
@@ -28,7 +31,7 @@ export function SignIn({ onDone, message }) {
       <Input label="Password" name="password" type="password" autoComplete="current-password" required />
       <Button kind="primary" type="submit" busy={busy}>Sign in</Button>
       <p className="quiet">Forgot it? Ask the owner to reset it in Settings, under Logins.</p>
-    </form></div>
+    </form><Highway /></div>
   );
 }
 function Setup({ onDone }) {
@@ -43,7 +46,7 @@ function Setup({ onDone }) {
       <Input label="Email" name="email" type="email" autoComplete="username" required />
       <Input label="Password" name="password" type="password" autoComplete="new-password" minLength={10} required hint="At least 10 characters" />
       <Button kind="primary" type="submit" busy={busy}>Create owner login</Button>
-    </form></div>
+    </form><Highway /></div>
   );
 }
 export function ChangePassword({ onDone, onCancel, forced }) {
@@ -60,6 +63,6 @@ export function ChangePassword({ onDone, onCancel, forced }) {
       <Input label="New password again" name="again" type="password" autoComplete="new-password" required />
       <Button kind="primary" type="submit" busy={busy}>Save password</Button>
       <Button kind="quiet" onClick={onCancel}>{forced ? 'Sign out' : 'Go back'}</Button>
-    </form></div>
+    </form><Highway /></div>
   );
 }

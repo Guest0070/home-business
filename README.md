@@ -150,6 +150,7 @@ Things that have gone wrong before, so check them when you change something:
 - **Rules that protect money live in the database** (`guard_trip`, `guard_expense`), because forms, the spreadsheet, Excel and Google all write to the same tables. In a `BEFORE` trigger, computed columns such as `freight` are still empty, so leave them out of comparisons.
 - **A form that saves a whole record sends back the `updated_at` it opened with**, so an old form cannot undo a newer change.
 - **A trip's diesel and toll have one owner.** Slips and FASTag lines reach a trip only through `services/tripCosts.js`. A cost with no trip shows up in the view `other_costs`; every report adds that view.
+- **Motion lives in `frontend/src/motion.jsx` and the last block of `styles.css`.** It shows what changed, takes under half a second (the road truck a little over one), and stays inside the `prefers-reduced-motion` block. Entrances use `backwards`, never `both`, or open menus end up behind the next panel.
 - **Trips keep their own copy of what a truck or D.O. was that day** (`hired_owner`, mine, party). Never read it from today's truck or D.O.
 - **Round money with `toPaisa`,** never with plain `Math.round`.
 

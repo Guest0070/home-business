@@ -211,3 +211,36 @@ test('a driver’s update waits for the signal and then goes by itself', async (
   await expect(page.locator('.notice').filter({ hasText: 'waiting to go' })).toHaveCount(0, { timeout: 40000 });
   expect((await api(page, '/me')).recent.some((r) => r.id === id)).toBe(true);
 });
+
+test('motion: figures end on the right number, a truck glides between lanes, menus stay on top', async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+  const t = await newTrip(page, { status: 'loading' });
+  await open(page, '');
+  const money = (await api(page, '/board')).money;
+  const figure = page.locator('.figures a').filter({ hasText: 'Parties owe you' }).locator('strong');
+  await page.waitForTimeout(1000);
+  const shown = await figure.innerText();
+  expect(Number(shown.replace(/[^\d.]/g, '')) * (shown.includes('Cr') ? 1e7 : 1e5) / Number(money.receivable)).toBeCloseTo(1, 1);
+  expect(await figure.evaluate((n) => parseFloat(getComputedStyle(n.querySelector('.count')).fontSize))).toBeGreaterThan(24);
+  // The board reloads by itself; the truck must be seen moving, not jumping.
+  await page.evaluate(() => { window.glides = 0; const real = Element.prototype.animate; Element.prototype.animate = function animate(...a) { if (this.dataset?.glide) window.glides += 1; return real.apply(this, a); }; });
+  await api(page, `/trips/${t.id}/status`, 'POST', { status: 'in_transit' });
+  await page.clock.fastForward(61000);
+  await expect(page.locator('.lane-road').getByText(t.vehicle_no.slice(-4))).toBeVisible();
+  expect(await page.evaluate(() => window.glides)).toBeGreaterThan(0);
+  // A finished entrance must not trap an open menu behind the panel under it.
+  await open(page, 'trips');
+  await page.waitForTimeout(700);
+  const menu = page.locator('.menu summary').first();
+  if (await menu.count()) { await menu.click(); await page.waitForTimeout(300); const top = await page.locator('.menu[open] > div > *').last().evaluate((n) => { const b = n.getBoundingClientRect(); return n.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }); expect(top).toBe(true); }
+});
+
+test('motion: nothing moves for people who switched animations off', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await signIn(page);
+  await open(page, `trips/${(await api(page, '/trips?status=in_transit')).rows[0].id}`);
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  await open(page, 'statistics');
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+});

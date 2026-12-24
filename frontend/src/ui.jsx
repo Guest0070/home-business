@@ -5,6 +5,7 @@ import { forgetForm, formKey, keepForm, readForm } from './lib/drafts.js';
 import { Session } from './lib/hooks.js';
 import { inApp, saveFile } from './lib/phone.js';
 import { stages, today, words } from './lib/format.js';
+import { Tick, useMarker } from './motion.jsx';
 
 // ---------------------------------------------------------------- number plate
 /** Trucks always appear as their number plate, so the eye finds them on any screen. */
@@ -24,7 +25,7 @@ export const Tag = ({ value, children, tone }) => <span className={`tag tag-${to
 
 // ---------------------------------------------------------------- basics
 export function Button({ kind = 'plain', busy, icon: Icon, children, className = '', ...rest }) {
-  return <button type="button" {...rest} className={`btn btn-${kind} ${className}`} disabled={busy || rest.disabled}>{Icon && <Icon size={16} aria-hidden />}{busy ? 'Working…' : children}</button>;
+  return <button type="button" {...rest} className={`btn btn-${kind} ${className}`} disabled={busy || rest.disabled}>{Icon && <Icon size={16} aria-hidden />}{busy ? <><i className="spin" aria-hidden />Working…</> : children}</button>;
 }
 /** Less-used actions, tucked behind one button. */
 export function MoreMenu({ children, label = 'More' }) {
@@ -61,7 +62,8 @@ export function Loaded({ load, children }) {
   return <div className="skeleton" aria-label="Loading"><i /><i /><i /></div>;
 }
 export function Tabs({ items, value, onChange }) {
-  return <div className="tabs no-print" role="tablist">{items.filter(Boolean).map(([id, label, count]) => <button key={id} type="button" role="tab" aria-selected={id === value} onClick={() => onChange(id)}>{label}{count ? <em>{count}</em> : null}</button>)}</div>;
+  const ref = useMarker('[aria-selected="true"]', value);
+  return <div className="tabs no-print" role="tablist" ref={ref}>{items.filter(Boolean).map(([id, label, count]) => <button key={id} type="button" role="tab" aria-selected={id === value} onClick={() => onChange(id)}>{label}{count ? <em>{count}</em> : null}</button>)}</div>;
 }
 export const Facts = ({ items }) => <dl className="facts">{items.filter(Boolean).map(([label, value, tone]) => <div key={label}><dt>{label}</dt><dd className={tone ? `text-${tone}` : ''}>{value ?? '–'}</dd></div>)}</dl>;
 
@@ -121,18 +123,20 @@ export function Dialog({ title, note, onClose, children, wide, foot }) {
   );
 }
 
-function Toast({ toast, onDone }) {
+function Toast({ toast, old, onDone }) {
+  const [leaving, setLeaving] = useState(false);
   const done = useRef(onDone);
   done.current = onDone;
-  useEffect(() => { const t = setTimeout(() => done.current(), toast.tone === 'red' ? 8000 : 3500); return () => clearTimeout(t); }, [toast.tone]);
-  return <div className={`toast toast-${toast.tone}`} role="status">{toast.message}<button type="button" aria-label="Dismiss" onClick={onDone}><X size={16} /></button></div>;
+  useEffect(() => { const t = setTimeout(() => setLeaving(true), toast.tone === 'red' ? 8000 : 3500); return () => clearTimeout(t); }, [toast.tone]);
+  useEffect(() => { if (!leaving) return undefined; const t = setTimeout(() => done.current(), 180); return () => clearTimeout(t); }, [leaving]);
+  return <div className={`toast toast-${toast.tone}${old ? ' old' : ''}${leaving ? ' leaving' : ''}`} role="status">{toast.tone === 'green' && <Tick />}{toast.message}<button type="button" aria-label="Dismiss" onClick={() => setLeaving(true)}><X size={16} /></button></div>;
 }
 /** An open form covers the whole page, so messages are lifted above it, newest last. */
 function Toasts({ list, onDone }) {
   const ref = useRef(null);
   const newest = list[list.length - 1].id;
   useEffect(() => { const node = ref.current; if (!node.showPopover) return; if (node.matches(':popover-open')) node.hidePopover(); node.showPopover(); }, [newest]);
-  return <div ref={ref} className="toasts" popover="manual">{list.map((t) => <Toast key={t.id} toast={t} onDone={() => onDone(t.id)} />)}</div>;
+  return <div ref={ref} className="toasts" popover="manual">{list.map((t) => <Toast key={t.id} toast={t} old={t.id !== newest} onDone={() => onDone(t.id)} />)}</div>;
 }
 
 const Feedback = createContext(null);

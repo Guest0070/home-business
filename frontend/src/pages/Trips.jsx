@@ -5,6 +5,7 @@ import { go, useCan, useDebounced, useLoad, useRoute } from '../lib/hooks.js';
 import { driverOptions, nameOptions, orderOptions, truckOptions, useMasters } from '../lib/masters.js';
 import { Button, Dialog, editable, Facts, Files, FormDialog, ImportDialog, Loaded, MoreMenu, Notice, Page, Panel, Plate, SearchBox, Table, Tabs, Tag, useFeedback, Warn } from '../ui.jsx';
 import { CashForm } from './Drivers.jsx';
+import { TripRoad } from '../motion.jsx';
 import LorryReceipt from './LorryReceipt.jsx';
 
 const costKeys = ['diesel_litres', 'diesel_cost', 'driver_allowance', 'toll', 'other_expenses', 'hire_charges', 'diesel_by_driver', 'toll_by_driver'];
@@ -169,7 +170,7 @@ function Detail({ id }) {
       {t.driver_phone && <a className="btn btn-plain" href={`tel:${t.driver_phone}`}>Call driver</a>}{write && <Button onClick={() => setOpen('edit')}>Edit</Button>}
       {next && write && <Button kind="primary" onClick={step}>{next[1]}</Button>}</>}>
       <div className="stack">
-        {t.status === 'cancelled' ? <Notice>Cancelled: {t.cancel_reason}</Notice> : <ol className="steps" style={{ padding: 0, listStyle: 'none' }}>{order.map((s) => <li key={s} className={s === t.status ? 'now' : order.indexOf(s) < order.indexOf(t.status) ? 'done' : ''} aria-current={s === t.status ? 'step' : undefined}>{stages[s]}{s === 'in_transit' && t.loaded_at && <small className="quiet"><br />{dateTime(t.loaded_at)}</small>}{s === 'delivered' && t.delivered_at && <small className="quiet"><br />{dateTime(t.delivered_at)}</small>}</li>)}</ol>}
+        {t.status === 'cancelled' ? <Notice>Cancelled: {t.cancel_reason}</Notice> : <TripRoad key={id} id={id} stage={order.indexOf(t.status)} stages={order} halted={Boolean(halt)}><ol className="steps" style={{ padding: 0, listStyle: 'none' }}>{order.map((s) => <li key={s} className={s === t.status ? 'now' : order.indexOf(s) < order.indexOf(t.status) ? 'done' : ''} aria-current={s === t.status ? 'step' : undefined}>{stages[s]}{s === 'in_transit' && t.loaded_at && <small className="quiet"><br />{dateTime(t.loaded_at)}</small>}{s === 'delivered' && t.delivered_at && <small className="quiet"><br />{dateTime(t.delivered_at)}</small>}</li>)}</ol></TripRoad>}
         {halt && <Notice>{haltTypes[halt.halt_type]} for {since(halt.started_at)}{halt.location ? `, ${halt.location}` : ''}. {halt.notes} {write && <Button onClick={() => attempt(() => api.post(`/trips/${id}/halts/end`), 'Marked as moving again').then(done)}>Moving again</Button>}</Notice>}
         <div className="cols cols-main">
           <div className="stack">

@@ -1,3 +1,4 @@
+import { Count } from '../motion.jsx';
 import { useState } from 'react';
 import { Bars, EarningsChart } from '../charts.jsx';
 import { api, queryString } from '../lib/api.js';
@@ -29,7 +30,7 @@ export default function Reports() {
         if (!t.trips && !costs.length) return <Panel><Empty>No trips between these dates. Choose a longer period above.</Empty></Panel>;
         return <>
           {tab === 'overview' && <div className="stack">
-            <div className="figures"><div><span>Freight earned</span><strong>{moneyShort(t.freight)}</strong><small>{number(t.trips)} trips, {tons(t.tons)}</small></div><div><span>Trip profit</span><strong>{moneyShort(t.profit)}</strong><small>after diesel, toll, bhatta, hire</small></div><div><span>Left after everything</span><strong className={Number(t.profit) - extra < 0 ? 'text-red' : ''}>{moneyShort(Number(t.profit) - extra)}</strong><small>also workshop, salaries, challans</small></div><div><span>Cost per ton</span><strong>{money(t.cost_per_ton)}</strong></div><div><span>Diesel average</span><strong>{t.kmpl || '–'} km/l</strong></div><div><span>Coal short</span><strong>{tons(t.shortage_tons)}</strong></div></div>
+            <div className="figures"><div><span>Freight earned</span><strong><Count id="reports.1">{moneyShort(t.freight)}</Count></strong><small>{number(t.trips)} trips, {tons(t.tons)}</small></div><div><span>Trip profit</span><strong><Count id="reports.2">{moneyShort(t.profit)}</Count></strong><small>after diesel, toll, bhatta, hire</small></div><div><span>Left after everything</span><strong className={Number(t.profit) - extra < 0 ? 'text-red' : ''}><Count id="reports.3">{moneyShort(Number(t.profit) - extra)}</Count></strong><small>also workshop, salaries, challans</small></div><div><span>Cost per ton</span><strong><Count id="reports.4">{money(t.cost_per_ton)}</Count></strong></div><div><span>Diesel average</span><strong><Count id="reports.5">{`${t.kmpl || '–'} km/l`}</Count></strong></div><div><span>Coal short</span><strong><Count id="reports.6">{tons(t.shortage_tons)}</Count></strong></div></div>
             {r.daily.length > 1 && <Panel title="Freight and trip costs"><EarningsChart rows={r.daily} /></Panel>}
             <div className="cols cols-2"><Panel title="Where the money goes">{costs.length ? <Bars names items={costs} /> : <p className="quiet">No costs recorded.</p>}</Panel><Panel title="Best trucks" note="After repairs, challans and costs with no trip"><Bars items={r.trucks.slice(0, 8).map((v) => ({ key: v.vehicle_id, label: <Plate small no={v.vehicle_no} id={v.vehicle_id} />, value: v.net_profit }))} /></Panel></div>
             <p className="quiet">Loan EMIs, insurance and office costs are not included. Your CA’s accounts will differ.</p></div>}

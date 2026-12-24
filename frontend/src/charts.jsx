@@ -34,7 +34,7 @@ export function EarningsChart({ rows }) {
           return (
             <g key={r.day} onMouseEnter={() => setAt(i)} onClick={() => setAt(i)}>
               <rect x={left + band * i} y={top} width={band} height={height - top} fill={at === i ? 'var(--raised)' : 'transparent'} />
-              <path d={shape(mid - bar - 1, Number(r.freight))} fill="var(--chart-1)" /><path d={shape(mid + 1, Number(r.expenses))} fill="var(--chart-2)" />
+              <path className="grow" style={{ '--i': i / rows.length }} d={shape(mid - bar - 1, Number(r.freight))} fill="var(--chart-1)" /><path className="grow" style={{ '--i': i / rows.length }} d={shape(mid + 1, Number(r.expenses))} fill="var(--chart-2)" />
               {i % every === 0 && <text x={mid} y={height - 6} textAnchor="middle">{name(r)}</text>}
             </g>
           );
@@ -47,7 +47,7 @@ export function EarningsChart({ rows }) {
 /** items: [{ key, label, value }]. Loss-making rows use the second colour and carry a minus sign. */
 export function Bars({ items, format = moneyShort, names }) {
   const max = Math.max(1, ...items.map((x) => Math.abs(Number(x.value))));
-  return <ul className={`bars${names ? ' names' : ''}`}>{items.map((x) => <li key={x.key}><span>{x.label}</span><div className="track">{Number(x.value) !== 0 && <i className={Number(x.value) < 0 ? 'minus' : ''} style={{ width: `${Math.abs(Number(x.value)) / max * 100}%` }} />}</div><b>{format(x.value)}</b></li>)}</ul>;
+  return <ul className={`bars${names ? ' names' : ''}`}>{items.map((x, i) => <li key={x.key} style={{ '--i': i / items.length }}><span>{x.label}</span><div className="track">{Number(x.value) !== 0 && <i className={Number(x.value) < 0 ? 'minus' : ''} style={{ width: `${Math.abs(Number(x.value)) / max * 100}%` }} />}</div><b>{format(x.value)}</b></li>)}</ul>;
 }
 
 const monthName = (iso, style = { month: 'short' }) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', style);
@@ -76,7 +76,7 @@ export function MonthBars({ rows, field, label, format }) {
           return (
             <g key={r.month} onMouseEnter={() => setAt(i)} onClick={() => setAt(i)}>
               <rect x={left + band * i} y={top - 14} width={band} height={height - top + 14} fill={at === i ? 'var(--raised)' : 'transparent'} />
-              {v !== null && v !== 0 && <path d={shape(mid - bar / 2, v)} fill={i === last ? 'color-mix(in srgb, var(--chart-1) 45%, var(--panel))' : 'var(--chart-1)'} />}
+              {v !== null && v !== 0 && <path key={field} className={v < 0 ? 'grow down' : 'grow'} style={{ '--i': i / rows.length }} d={shape(mid - bar / 2, v)} fill={i === last ? 'color-mix(in srgb, var(--chart-1) 45%, var(--panel))' : 'var(--chart-1)'} />}
               {wide && v !== null && v !== 0 && (i === last || v === high) && <text className="value" x={mid} y={y(Math.max(0, v)) - 5} textAnchor="middle">{format(v)}</text>}
               {(wide || i % 2 === last % 2) && <text x={mid} y={height - 22} textAnchor="middle">{monthName(r.month)}</text>}
               {(i === 0 || r.month.slice(5, 7) === '01') && <text x={mid} y={height - 6} textAnchor="middle">{r.month.slice(0, 4)}</text>}
@@ -102,7 +102,7 @@ export function DayGrid({ days }) {
     <div>
       <div className="daygrid-scroll"><div className="daygrid" style={{ '--weeks': weeks }} role="img" aria-label={`Trips on each day of the last ${weeks} weeks. The busiest day had ${max}.`} onMouseLeave={() => setAt(null)}>
         {['Mon', 'Wed', 'Fri', 'Sun'].map((d, i) => <span key={d} style={{ gridColumn: 1, gridRow: 2 + i * 2 }}>{d}</span>)}
-        {days.map((d, i) => { const column = Math.floor(i / 7) + 2; return [d.day.endsWith('-01') || i === 0 ? i !== 0 || Number(d.day.slice(8)) < 20 ? <span key={`m${d.day}`} style={{ gridRow: 1, gridColumn: `${column} / span 3` }}>{monthName(d.day)}</span> : null : null, <i key={d.day} style={{ gridColumn: column, gridRow: i % 7 + 2, background: shade(level(d.trips)) }} data-at={at === i || undefined} onMouseEnter={() => setAt(i)} onClick={() => setAt(i)} />]; })}
+        {days.map((d, i) => { const column = Math.floor(i / 7) + 2; return [d.day.endsWith('-01') || i === 0 ? i !== 0 || Number(d.day.slice(8)) < 20 ? <span key={`m${d.day}`} style={{ gridRow: 1, gridColumn: `${column} / span 3` }}>{monthName(d.day)}</span> : null : null, <i key={d.day} style={{ '--i': column / weeks, gridColumn: column, gridRow: i % 7 + 2, background: shade(level(d.trips)) }} data-at={at === i || undefined} onMouseEnter={() => setAt(i)} onClick={() => setAt(i)} />]; })}
       </div></div>
       <div className="daygrid-foot"><span>{shown ? `${new Date(`${shown.day}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })}: ${shown.trips} trips, ${Math.round(shown.tons)} t` : 'Point at or tap a day'}</span><span className="key">0 {[0, 1, 2, 3, 4].map((l) => <i key={l} style={{ background: shade(l) }} />)} {max} trips</span></div>
     </div>
@@ -137,7 +137,7 @@ export function TruckDots({ trucks, onOpen }) {
         {Array.from({ length: maxX / 10 + 1 }, (_, i) => i * 10).filter((v) => width > 480 || v % 20 === 0).map((v) => <text key={v} x={x(v)} y={height - 24} textAnchor="middle">{v}%</text>)}
         <text x={(left + width) / 2} y={height - 5} textAnchor="middle">Days out on a trip</text>
         <line className="mean" x1={x(mean('x'))} x2={x(mean('x'))} y1={top} y2={y(floor)} /><line className="mean" x1={left} x2={width} y1={y(mean('y'))} y2={y(mean('y'))} />
-        {dots.map((d, i) => <circle key={d.vehicle_id} className="dot" cx={x(d.x)} cy={y(d.y)} r={at === i ? 8 : 6} fill={d.y < 0 ? 'var(--chart-2)' : 'var(--chart-1)'} stroke="var(--panel)" strokeWidth={2} />)}
+        {dots.map((d, i) => <circle key={d.vehicle_id} className="dot" style={{ '--i': i / dots.length }} cx={x(d.x)} cy={y(d.y)} r={at === i ? 8 : 6} fill={d.y < 0 ? 'var(--chart-2)' : 'var(--chart-1)'} stroke="var(--panel)" strokeWidth={2} />)}
       </svg>
       <p className="quiet">Dashed lines are the average truck. Low and right means busy but not earning.</p>
       {spot && <div className="tip" style={{ left: `clamp(0px, ${x(spot.x) - 60}px, calc(100% - 180px))`, top: y(spot.y) > height / 2 ? 0 : 'auto', bottom: y(spot.y) > height / 2 ? 'auto' : 70 }}><strong>{spot.vehicle_no}</strong><br />Out {spot.busy} of {spot.days} days<br />Left over {money(spot.y)}<br />{spot.trips} trips{spot.kmpl ? `, ${spot.kmpl} km/l` : ''}</div>}

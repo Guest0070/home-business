@@ -1,10 +1,12 @@
 import {
   BarChart3, ChartSpline, Banknote, ClipboardList, FileCheck2, Fuel, Handshake, IdCard, Landmark, LayoutGrid, Menu, Plus, ReceiptIndianRupee, PiggyBank, Route, Search, Ticket, Settings, ShieldAlert, Table2, Truck, Wrench, X
 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { api, getToken, setToken, whenSignedOut } from './lib/api.js';
 import { go, Session, useLoad, useRoute } from './lib/hooks.js';
 import { shareSession } from './lib/phone.js';
+import { flushSync } from 'react-dom';
+import { changeTheme, useMarker } from './motion.jsx';
 import Find from './Find.jsx';
 import { FeedbackProvider } from './ui.jsx';
 import { forgetForms } from './lib/drafts.js';
@@ -48,9 +50,11 @@ function Office({ user, signOut }) {
   const settings = useLoad('/settings');
   const current = pages[parts[0] || ''] ? parts[0] || '' : '';
   const Screen = pages[current];
+  const side = useMarker('a[aria-current]', current);
+  const dock = useMarker('a[aria-current]', current);
   const urgent = alerts.data?.filter((a) => a.severity === 'high').length || 0;
   useEffect(() => { setOpen(false); window.scrollTo(0, 0); }, [parts.join('/')]);
-  useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('tms_theme', theme); } catch { /* private window */ } }, [theme]);
+  useLayoutEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('tms_theme', theme); } catch { /* private window */ } }, [theme]);
   useEffect(() => {
     const key = (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (!document.querySelector('dialog[open]')) setFinding(true); } };
     window.addEventListener('keydown', key);
@@ -65,16 +69,16 @@ function Office({ user, signOut }) {
         <button type="button" className="icon-btn side-close" aria-label="Close menu" onClick={() => setOpen(false)}><X /></button>
         <div className="brand">{settings.data?.company_name || 'Coal TMS'}<small>{user.name}, {user.role_label.toLowerCase()}</small></div>
         <button type="button" className="find-open" onClick={() => { setOpen(false); setFinding(true); }}><Search size={17} aria-hidden />Find anything<kbd>Ctrl K</kbd></button>
-        <nav aria-label="Main">
+        <nav aria-label="Main" ref={side}>
           {menu.map(([group, items]) => {
             const allowed = items.filter(([, , , permission]) => user.permissions.includes(permission));
-            return allowed.length ? <div key={group}><h2>{group}</h2>{allowed.map(([key, label, Icon]) => <a key={key} href={`#/${key}`} aria-current={current === key ? 'page' : undefined}><Icon size={18} aria-hidden />{label}{key === '' && urgent > 0 && <em title={`${urgent} urgent`}>{urgent}</em>}</a>)}</div> : null;
+            return allowed.length ? <div key={group}><h2>{group}</h2>{allowed.map(([key, label, Icon]) => <a key={key} href={`#/${key}`} aria-current={current === key ? 'page' : undefined}><Icon size={18} aria-hidden />{label}{key === '' && urgent > 0 && <em key={urgent} title={`${urgent} urgent`}>{urgent}</em>}</a>)}</div> : null;
           })}
         </nav>
-        <div className="side-foot"><button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? 'Light' : 'Dark'} screen</button><br /><button type="button" onClick={signOut}>Sign out</button></div>
+        <div className="side-foot"><button type="button" onClick={(e) => changeTheme(e, () => flushSync(() => setTheme(theme === 'dark' ? 'light' : 'dark')))}>{theme === 'dark' ? 'Light' : 'Dark'} screen</button><br /><button type="button" onClick={signOut}>Sign out</button></div>
       </aside>
       <main className="main"><Suspense fallback={<div className="skeleton"><i /><i /><i /></div>}><Screen key={current} parts={parts.slice(1)} /></Suspense></main>
-      <nav className="dock no-print" aria-label="Quick">
+      <nav className="dock no-print" aria-label="Quick" ref={dock}>
         <a href="#/" aria-current={current === '' ? 'page' : undefined}><LayoutGrid size={21} aria-hidden />Today</a>
         <a href="#/trips" aria-current={current === 'trips' ? 'page' : undefined}><Route size={21} aria-hidden />Trips</a>
         {mayAdd ? <button type="button" className="add" onClick={() => setAdding(true)}><Plus size={21} aria-hidden />New trip</button> : <a href="#/trucks" aria-current={current === 'trucks' ? 'page' : undefined}><Truck size={21} aria-hidden />Trucks</a>}

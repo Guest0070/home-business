@@ -1,5 +1,15 @@
 # Changes
 
+## 2.2.0 (24 December 2026)
+
+**Motion**
+- A trip's stages are a road. The truck drives to the new stage when the trip moves on, and stands still when it is stopped.
+- On Today, a truck glides from one lane to the next when its status changes. Figures roll to their new value from the one you saw last.
+- Charts grow in, menus and tabs slide their marker, forms rise from the bottom on a phone, and the dark screen spreads from the button.
+- A driver who marks a load as unloaded gets a full-screen tick.
+- Two tippers drive past on the sign-in screen.
+- People who switched animations off on their phone or computer see none of this, and nothing moves on paper.
+
 ## 2.1.0 (24 December 2026)
 
 **New**
