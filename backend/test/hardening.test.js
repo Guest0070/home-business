@@ -1,5 +1,6 @@
 // Faults found by the December 2026 bug hunt. Each test failed on version 2.0.0.
 import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import ExcelJS from 'exceljs';
 import { clientFor, freshDatabase } from './helpers.js';
@@ -427,4 +428,11 @@ test('a truck stored with spaces, and a trip saved without an LR, survive an Exc
   assert.equal(ok(await owner.post('/trips/import', await sheet('Trips', ['lr_number', 'vehicle_no', 'trip_date', 'driver_name', 'weight_tons'], [['', ...row]]))).created, 1);
   await query('UPDATE trips SET lr_number = NULL WHERE vehicle_id = $1', [v.id]);
   assert.equal(ok(await owner.post('/trips/import', await sheet('Trips', ['lr_number', 'vehicle_no', 'trip_date', 'driver_name', 'weight_tons'], [['', 'CG 04 SP 7777', day(-1), 'Test Driver 1', 10]]))).failed, 1);
+});
+
+test('every import dialog asks for an address the server has', async () => {
+  const pages = new URL('../../frontend/src/pages/', import.meta.url);
+  const bases = (await Promise.all((await readdir(pages)).map((name) => readFile(new URL(name, pages), 'utf8')))).flatMap((text) => [...text.matchAll(/<ImportDialog[^]*?base="([^"]+)"/g)].map((m) => m[1]));
+  assert.ok(bases.length >= 6);
+  for (const address of bases.flatMap((base) => [base, `${base}/preview`])) refused(await owner.post(address, new FormData()), 400, /file/i);
 });

@@ -49,10 +49,10 @@ export function checkPasswordStrength(password, role) {
   }
 }
 
-/** The password this app used to ship with only works from the same computer or office network. */
+/** The password this app used to ship with only works on the server computer itself. */
 export function isLocalRequest(req) {
   if (req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers.forwarded) return false;
-  return /^(::1|(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.))/.test(req.socket.remoteAddress || '');
+  return /^(::1$|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '');
 }
 
 export async function loginUser({ login, password, device }, req) {
@@ -74,7 +74,7 @@ export async function loginUser({ login, password, device }, req) {
   forgive(`i:${ip}`);
   attempts.delete(who);
   if (password === shippedPassword && !isLocalRequest(req)) {
-    throw new ApiError(403, 'This login still has the default password, which is public. Sign in from the office computer and change it first.');
+    throw new ApiError(403, 'This login still has the default password, which is public. Sign in on the server computer and change it first.');
   }
   await query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
   return { user: publicUser(user), token: createToken(user, device === 'app') };
