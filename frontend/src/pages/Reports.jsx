@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Bars, EarningsChart } from '../charts.jsx';
 import { api, queryString } from '../lib/api.js';
-import { money, moneyExact, moneyShort, number, route, tons } from '../lib/format.js';
+import { fullDate, money, moneyExact, moneyShort, number, route, tons } from '../lib/format.js';
 import { go, useCan, useLoad } from '../lib/hooks.js';
 import { printPage } from '../lib/phone.js';
 import { Button, DateRange, Empty, Loaded, Page, Panel, Plate, presets, Table, Tabs, useFeedback } from '../ui.jsx';
@@ -20,7 +20,7 @@ export default function Reports() {
   const { attempt } = useFeedback();
   const save = (kind, preset) => attempt(() => api.download(`/exports/${kind}${queryString({ from, to, preset })}`, `${kind}${preset ? `-${preset}` : ''}-${from}-to-${to}.csv`));
   return (
-    <Page title="Reports" actions={<><DateRange from={from} to={to} onChange={(a, b) => setRange([a, b])} /><Button onClick={() => printPage()}>Print</Button></>}>
+    <Page title="Reports" note={`${fullDate(from)} to ${fullDate(to)}`} actions={<><DateRange from={from} to={to} onChange={(a, b) => setRange([a, b])} /><Button onClick={() => printPage()}>Print</Button></>}>
       <Tabs value={tab} onChange={setTab} items={[['overview', 'Overview'], ['trucks', 'Trucks'], ['drivers', 'Drivers'], ['routes', 'Routes and parties'], ['files', 'Save as CSV']]} />
       {tab === 'files' ? <Panel flush title="Save any list for Excel, Tally or your CA" note="Uses the dates chosen above."><Table rows={exports.filter(([, , p]) => can(p))} rowKey={(r) => r[0]} columns={[{ key: 'n', label: 'List', render: (r) => r[1] }, { key: 'x', label: '', action: true, render: (r) => <div className="actions"><Button onClick={() => save(r[0])}>CSV</Button>{(bookkeeping.includes(r[0]) || r[0] === 'loan-installments') && <Button onClick={() => save(r[0], 'tally')}>Tally columns</Button>}{bookkeeping.includes(r[0]) && <Button onClick={() => save(r[0], 'zoho')}>Zoho columns</Button>}</div> }]} /></Panel> : <Loaded load={load}>{(r) => {
         const t = r.totals;

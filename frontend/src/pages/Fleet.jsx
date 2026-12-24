@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
+import { copyText } from '../lib/phone.js';
 import { addDays, date, fullDate, money, moneyShort, number, papers, route, stages, today, tons, words } from '../lib/format.js';
 import { go, useCan, useLoad, useRoute } from '../lib/hooks.js';
 import { bankOptions, driverOptions, truckOptions, useMasters } from '../lib/masters.js';
@@ -160,13 +161,16 @@ function PaperLoader({ paper, ...rest }) {
 }
 
 // ================================================================ challans
-const readPaste = (text) => text.split('\n').map((line) => line.split(/\t|,(?=\S)|;|\s{2,}/).map((c) => c.trim())).filter((c) => c.length >= 3 && c.some((x) => /\d/.test(x))).map((cells) => {
+// Excel puts tabs between columns. Without them commas separate, so the ones inside an amount like 12,500 come out first.
+const cellsOf = (line) => (line.includes('\t') ? line.split('\t') : line.replace(/(^|[\s,;₹.])(\d{1,3}(?:,\d{2,3})*,\d{3})(?!\d)/g, (_all, before, n) => before + n.replaceAll(',', '')).split(/\s*[,;]\s*|\s{2,}/));
+const amountIn = (cell) => { const n = cell.replace(/₹|rs\.?|[,\s]|\/-?$/gi, ''); return /^\d{2,7}(\.\d+)?$/.test(n) ? n : ''; };
+const readPaste = (text) => text.split('\n').map((line) => cellsOf(line).map((c) => c.trim())).filter((c) => c.length >= 3 && c.some((x) => /\d/.test(x))).map((cells) => {
   const row = { challan_no: '', vehicle_no: '', offence_date: '', amount: '', offence: '' };
   for (const c of cells) {
     const d = c.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
     if (!row.vehicle_no && /^[A-Z]{2}[\s-]?\d{1,2}[\s-]?[A-Z]{0,3}[\s-]?\d{3,4}$/i.test(c)) row.vehicle_no = c.toUpperCase();
     else if (!row.offence_date && (d || /^\d{4}-\d{2}-\d{2}/.test(c))) row.offence_date = d ? `${d[3].length === 2 ? '20' : ''}${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}` : c.slice(0, 10);
-    else if (!row.amount && /^(₹|rs\.?)?\s*[\d,]{2,7}(\.\d+)?(\/-)?$/i.test(c)) row.amount = c.replace(/[^\d.]/g, '');
+    else if (!row.amount && amountIn(c)) row.amount = amountIn(c);
     else if (!row.challan_no && /\d/.test(c) && /^[\w/-]{5,}$/.test(c)) row.challan_no = c;
     else if (!row.offence) row.offence = c;
   }
@@ -224,7 +228,7 @@ export function Challans() {
   const done = () => { setOpen(null); setPicked(new Set()); load.reload(); };
   const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const status = async (c, value, text) => { if (await attempt(() => api.patch(`/challans/${c.id}/status`, { status: value }), text)) load.reload(); };
-  const copy = async () => { try { await navigator.clipboard.writeText(chosen.map((c) => `${c.vehicle_no}\t${c.challan_no}\t${c.amount}`).join('\n')); toast('Truck and challan numbers copied'); } catch { toast('This browser did not allow copying', 'red'); } };
+  const copy = async () => { try { await copyText(chosen.map((c) => `${c.vehicle_no}\t${c.challan_no}\t${c.amount}`).join('\n')); toast('Truck and challan numbers copied'); } catch { toast('This browser did not allow copying', 'red'); } };
   return (
     <Page title="Challans" actions={<><a className="btn btn-plain" href="https://echallan.parivahan.gov.in/index/accused-challan" target="_blank" rel="noreferrer">Open the e-challan site</a>{write && <Button onClick={() => setOpen({ paste: true })}>Paste many</Button>}{write && <Button kind="primary" onClick={() => setOpen({ form: true })}>Add challan</Button>}</>}>
       <Tabs value={tab} onChange={(t) => { setTab(t); setPicked(new Set()); }} items={[['pending', 'Unpaid', load.data?.filter((c) => c.status === 'pending').length], ['paid', 'Paid'], ['contested', 'Contested'], ['all', 'All']]} />

@@ -62,7 +62,7 @@ paymentRoutes.get('/statement/:id', validate(idParam), handle(async (req) => {
   return { party, from: from === '1900-01-01' ? null : from, to, opening, closing: balance, entries: rows };
 }));
 paymentRoutes.get('/reconciliation/template', handle(async (_q, res) => sendWorkbook(res, await buildReconciliationTemplateWorkbook(), 'shortage-template.xlsx')));
-paymentRoutes.post('/reconciliation/preview', allow('billing.write'), excel, handle((req) => previewReconciliationWorkbook(req.file.buffer)));
+paymentRoutes.post(['/reconciliation/import/preview', '/reconciliation/preview'], allow('billing.write'), excel, handle((req) => previewReconciliationWorkbook(req.file.buffer)));
 paymentRoutes.post('/reconciliation/import', allow('billing.write'), excel, handle((req) => importReconciliationWorkbook(req.file.buffer, req.user.id)));
 
 // ---------------------------------------------------------------- invoices
@@ -104,7 +104,7 @@ hireRoutes.get('/statement', handle(async (req) => {
   const [summary, trips, payments] = await Promise.all([
     query('SELECT * FROM hire_ledger WHERE id = LOWER($1)', [owner]),
     query(`SELECT id, trip_date, lr_number, vehicle_no, mine_name, factory_name, weight_tons, hire_charges, status FROM trip_financials
-      WHERE ownership = 'market' AND status <> 'cancelled' AND hire_charges > 0 AND LOWER(COALESCE(NULLIF(TRIM(owner_name), ''), vehicle_no)) = LOWER($1) ORDER BY trip_date DESC LIMIT 300`, [owner]),
+      WHERE ownership = 'market' AND status <> 'cancelled' AND hire_charges > 0 AND LOWER(owner_name) = LOWER($1) ORDER BY trip_date DESC LIMIT 300`, [owner]),
     query('SELECT p.*, t.lr_number, a.account_name FROM hire_payments p LEFT JOIN trips t ON t.id = p.trip_id LEFT JOIN bank_accounts a ON a.id = p.bank_account_id WHERE LOWER(TRIM(p.owner_name)) = LOWER($1) ORDER BY p.payment_date DESC, p.created_at DESC LIMIT 300', [owner])
   ]);
   if (!summary.rows[0]) throw new ApiError(404, 'No hire recorded for that owner');

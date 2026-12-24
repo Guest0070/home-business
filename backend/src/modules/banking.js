@@ -54,7 +54,7 @@ router.delete('/transactions/:id', allow('bank.write'), validate(idParam), handl
 }));
 
 const accountFromForm = (req) => { if (!isUuid(req.body.bank_account_id)) throw new ApiError(400, 'Choose which account this statement is for'); return req.body.bank_account_id; };
-router.post('/statement/preview', allow('bank.write'), statementFile, handle((req) => previewBankStatement(req.file.buffer, req.file.originalname, accountFromForm(req))));
+router.post(['/statement/import/preview', '/statement/preview'], allow('bank.write'), statementFile, handle((req) => previewBankStatement(req.file.buffer, req.file.originalname, accountFromForm(req))));
 router.post('/statement/import', allow('bank.write'), statementFile, handle((req) => importBankStatement(req.file.buffer, req.file.originalname, accountFromForm(req), req.user.id)));
 
 // ---------------------------------------------------------------- loans

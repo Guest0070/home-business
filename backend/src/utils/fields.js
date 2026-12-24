@@ -6,12 +6,15 @@ const realDate = (text) => {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
 };
 
+// Slips like 0026 or 2126 would land in the wrong financial year.
+const sensibleYear = (text) => text >= '1950' && text < '2100';
+
 // Blank form fields arrive as ''. Optional fields treat that as "not given" and store NULL.
 export const f = {
   uuid: () => z.guid('Choose one from the list'),
   optUuid: () => z.preprocess(blankToUndefined, z.guid('Choose one from the list').optional()),
-  date: () => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a date').refine(realDate, 'That date does not exist'),
-  optDate: () => z.preprocess(blankToUndefined, z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a date').refine(realDate, 'That date does not exist').optional()),
+  date: () => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a date').refine(realDate, 'That date does not exist').refine(sensibleYear, 'Check the year'),
+  optDate: () => z.preprocess(blankToUndefined, z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter a date').refine(realDate, 'That date does not exist').refine(sensibleYear, 'Check the year').optional()),
   text: (max = 160, min = 1) => z.string().trim().min(min, 'This is required').max(max),
   optText: (max = 2000) => z.preprocess(blankToUndefined, z.string().trim().max(max).optional()),
   amount: () => z.preprocess(blankToUndefined, z.coerce.number({ error: 'Enter an amount' }).positive('Must be more than zero').max(1e10)),

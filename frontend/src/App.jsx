@@ -9,17 +9,25 @@ import Find from './Find.jsx';
 import { FeedbackProvider } from './ui.jsx';
 import { ChangePassword, SignIn } from './pages/SignIn.jsx';
 
-const page = (load, name) => lazy(() => load().then((m) => ({ default: m[name] })));
+/** After the server is updated, an open tab asks for screen files that no longer exist. Load the new version once, then go on. */
+const fresh = (load) => () => load().catch(async (error) => {
+  let last = 0;
+  try { last = Number(sessionStorage.getItem('tms_reloaded')); sessionStorage.setItem('tms_reloaded', String(Date.now())); } catch { last = Date.now(); }
+  if (Date.now() - last > 60000 && (await fetch('/health').then((r) => r.ok, () => false))) { window.location.reload(); return new Promise(() => {}); }
+  throw error;
+});
+const screen = (load) => lazy(fresh(load));
+const page = (load, name) => lazy(() => fresh(load)().then((m) => ({ default: m[name] })));
 const fleet = () => import('./pages/Fleet.jsx');
 const money = () => import('./pages/Money.jsx');
 const pages = {
-  '': lazy(() => import('./pages/Today.jsx')), trips: lazy(() => import('./pages/Trips.jsx')), orders: lazy(() => import('./pages/Orders.jsx')),
-  trucks: page(fleet, 'Trucks'), papers: page(fleet, 'Papers'), challans: page(fleet, 'Challans'), workshop: page(fleet, 'Workshop'), drivers: lazy(() => import('./pages/Drivers.jsx')),
-  invoices: page(money, 'Invoices'), payments: page(money, 'Payments'), hired: page(money, 'Hired'), bank: lazy(() => import('./pages/Bank.jsx')),
-  statistics: lazy(() => import('./pages/Statistics.jsx')), reports: lazy(() => import('./pages/Reports.jsx')), sheet: lazy(() => import('./pages/Sheet.jsx')), settings: lazy(() => import('./pages/Settings.jsx'))
+  '': screen(() => import('./pages/Today.jsx')), trips: screen(() => import('./pages/Trips.jsx')), orders: screen(() => import('./pages/Orders.jsx')),
+  trucks: page(fleet, 'Trucks'), papers: page(fleet, 'Papers'), challans: page(fleet, 'Challans'), workshop: page(fleet, 'Workshop'), drivers: screen(() => import('./pages/Drivers.jsx')),
+  invoices: page(money, 'Invoices'), payments: page(money, 'Payments'), hired: page(money, 'Hired'), bank: screen(() => import('./pages/Bank.jsx')),
+  statistics: screen(() => import('./pages/Statistics.jsx')), reports: screen(() => import('./pages/Reports.jsx')), sheet: screen(() => import('./pages/Sheet.jsx')), settings: screen(() => import('./pages/Settings.jsx'))
 };
 const TripForm = page(() => import('./pages/Trips.jsx'), 'TripForm');
-const DriverApp = lazy(() => import('./driver/DriverApp.jsx'));
+const DriverApp = screen(() => import('./driver/DriverApp.jsx'));
 
 const menu = [
   ['Every day', [['', 'Today', LayoutGrid, 'ops.view'], ['trips', 'Trips', Route, 'ops.view'], ['orders', 'Delivery orders', ClipboardList, 'ops.view']]],
@@ -93,15 +101,21 @@ export default function App() {
     setUser(result.user);
     setMessage('');
   }, []);
-  const signOut = useCallback(() => { setToken(null); remember(null); shareSession(null); setUser(null); go('/'); }, []);
+  const signOut = useCallback(() => { try { localStorage.removeItem('tms_trip_draft'); } catch { /* private window */ } setToken(null); remember(null); shareSession(null); setUser(null); go('/'); }, []);
   useEffect(() => whenSignedOut((why) => { setToken(null); remember(null); shareSession(null); setUser(null); setMessage(why); }), []);
   useEffect(() => {
     if (!getToken()) return;
     api.get('/auth/me').then(accept).catch((error) => {
       const known = remembered();
-      if (!error.status && known) setUser(known); else if (error.status !== 401) setMessage(error.message);
+      if (error.offline && known) setUser(known); else if (error.status !== 401) setMessage(error.message);
     }).finally(() => setChecking(false));
   }, [accept]);
+  // Signed out, or signed in as someone else, in another tab of this browser.
+  useEffect(() => {
+    const changed = (e) => { if (e.key !== 'tms_token' || !user) return; if (!e.newValue) setUser(null); else api.get('/auth/me').then((r) => { if (r.user.id !== user.id) window.location.reload(); }).catch(() => {}); };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [user]);
   const session = useMemo(() => ({ user, signOut, accept }), [user, signOut, accept]);
   if (checking) return <div className="gate" />;
   if (!user) return <SignIn onDone={accept} message={message} />;

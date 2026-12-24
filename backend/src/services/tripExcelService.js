@@ -3,7 +3,7 @@ import { query, withTransaction } from '../config/db.js';
 import { today } from '../config/env.js';
 import { saveTrip } from './tripService.js';
 import { ApiError } from '../utils/apiError.js';
-import { excelRows, streamSheet } from '../utils/upload.js';
+import { excelRows, streamSheet, openWorkbook } from '../utils/upload.js';
 import { normaliseText, parseDateText } from '../utils/excelValues.js';
 
 const columns = [
@@ -209,8 +209,7 @@ function readRows(sheet) {
 }
 
 async function loadWorkbookRows(buffer) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await openWorkbook(buffer);
   const sheet = workbook.getWorksheet('Trips') || workbook.worksheets[0];
   if (!sheet) throw new ApiError(400, 'Workbook has no sheets');
   return readRows(sheet);
@@ -298,8 +297,9 @@ async function enrichRows(rows) {
     }
     if (!row.lr_number) {
       row.warnings.push('LR number will be auto-generated during import');
-      const twin = sameDays.rows.find((t) => t.vehicle_no === row.vehicle_no && t.trip_date === row.trip_date && Number(t.weight_tons || 0) === Number(row.weight_tons || 0));
-      if (twin) row.warnings.push(`${row.vehicle_no} already has trip ${twin.lr_number || ''} that day with the same weight. Do not import this file twice`);
+      const twin = sameDays.rows.find((t) => t.vehicle_no.replace(/[\s-]+/g, '') === row.vehicle_no && t.trip_date === row.trip_date && Number(t.weight_tons || 0) === Number(row.weight_tons || 0));
+      if (twin && !twin.lr_number) row.errors.push(`${row.vehicle_no} already has this trip that day, saved without an LR number`);
+      else if (twin) row.warnings.push(`${row.vehicle_no} already has trip ${twin.lr_number || ''} that day with the same weight. Do not import this file twice`);
     }
 
     if (row.do_number && !deliveryOrder) {

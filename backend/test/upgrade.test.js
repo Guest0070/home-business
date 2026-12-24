@@ -23,16 +23,21 @@ test('a database from the old version upgrades without losing anything', async (
     INSERT INTO bank_accounts (account_name, bank_name) VALUES ('Main', 'SBI');
     INSERT INTO payments (factory_id, bank_account_id, payment_date, amount) SELECT f.id, a.id, CURRENT_DATE, 500 FROM factories f, bank_accounts a, generate_series(1, 2);
     INSERT INTO bank_transactions (bank_account_id, entry_date, direction, amount, narration, source_type, payment_id) SELECT bank_account_id, CURRENT_DATE, 'credit', 500, 'x', 'payment', id FROM payments LIMIT 1;
+    INSERT INTO bank_transactions (bank_account_id, entry_date, direction, amount, narration, source_type, payment_id) SELECT bank_account_id, CURRENT_DATE, 'credit', 500, 'written twice', 'payment', payment_id FROM bank_transactions;
+    INSERT INTO vehicles (vehicle_no, ownership, status) VALUES ('IDLE1', 'market', 'available');
+    INSERT INTO trips (trip_date, lr_number, vehicle_id, driver_name, factory_id, weight_tons, rate_per_ton)
+      SELECT CURRENT_DATE + d, 'M' || d, v.id, 'C', f.id, 1, 1 FROM vehicles v, factories f, (VALUES (0), (5)) x(d) WHERE v.vehicle_no = 'IDLE1';
     CREATE VIEW party_ledger AS SELECT 1 AS old_shape;`);
   await migrate({ log() {} });
   await migrate({ log() {} });
   const one = async (sql) => (await query(sql)).rows;
   assert.deepEqual((await one('SELECT role::text FROM users ORDER BY name')).map((r) => r.role), ['dispatcher', 'manager', 'admin']);
   assert.equal((await one("SELECT must_change_password AS m FROM users WHERE role = 'admin'"))[0].m, true);
-  assert.deepEqual(await one('SELECT lr_number, status::text FROM trips ORDER BY lr_number'), [{ lr_number: 'L1', status: 'delivered' }, { lr_number: 'L7', status: 'delivered' }, { lr_number: 'L8', status: 'in_transit' }]);
-  assert.deepEqual((await one('SELECT status::text AS s FROM vehicles ORDER BY vehicle_no')).map((r) => r.s), ['on_trip', 'available']);
+  assert.deepEqual(await one('SELECT lr_number, status::text FROM trips ORDER BY lr_number'), [{ lr_number: 'L1', status: 'delivered' }, { lr_number: 'L7', status: 'delivered' }, { lr_number: 'L8', status: 'in_transit' }, { lr_number: 'M0', status: 'in_transit' }, { lr_number: 'M5', status: 'planned' }]);
+  assert.deepEqual((await one('SELECT status::text AS s FROM vehicles ORDER BY vehicle_no')).map((r) => r.s), ['on_trip', 'on_trip', 'available']);
   assert.deepEqual((await one('SELECT status::text AS s FROM drivers ORDER BY name')).map((r) => r.s), ['available', 'on_duty']);
   assert.equal(Number((await one("SELECT pending_balance AS b FROM party_ledger WHERE factory_name = 'New Party'"))[0].b), 500, 'return freight now reaches a ledger');
-  assert.equal(Number((await one('SELECT current_balance AS b FROM bank_account_balances'))[0].b), 1000, 'the lost bank entry is back');
+  assert.equal(Number((await one('SELECT current_balance AS b FROM bank_account_balances'))[0].b), 1500, 'the lost bank entry is back, and an entry written twice is left for a person to judge');
+  assert.equal((await one("SELECT hired_owner FROM trips WHERE lr_number = 'M0'"))[0].hired_owner, 'IDLE1');
   assert.equal(Number((await one('SELECT SUM(total_expense) AS t FROM trip_financials'))[0].t), 300);
 });

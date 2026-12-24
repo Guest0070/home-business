@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
+import { openWorkbook } from '../utils/upload.js';
 import { normaliseText, parseDateText as parseDateValue } from '../utils/excelValues.js';
 
 function parseAmount(value, label) {
@@ -199,8 +200,7 @@ async function loadStatementRows(buffer, originalName) {
     return readWorkbookRows(sheet);
   }
 
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await openWorkbook(buffer);
   const sheet = workbook.getWorksheet('Statement') || workbook.worksheets[0];
   if (!sheet) throw new ApiError(400, 'Workbook has no sheets');
   return readWorkbookRows(sheet);

@@ -10,8 +10,9 @@ CREATE OR REPLACE FUNCTION guard_trip() RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE
   billed TEXT;
 BEGIN
+  -- Computed columns are still empty in NEW at this point, so they are left out of the comparison.
   IF OLD.status IN ('closed', 'cancelled') AND NEW.status = OLD.status
-     AND (to_jsonb(NEW) - 'updated_at' - 'pod_received') IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at' - 'pod_received') THEN
+     AND (to_jsonb(NEW) - 'updated_at' - 'pod_received' - 'hired_owner' - 'freight' - 'return_freight') IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at' - 'pod_received' - 'hired_owner' - 'freight' - 'return_freight') THEN
     RAISE EXCEPTION 'Trip % is %. Reopen it before changing it.', COALESCE(OLD.lr_number, ''), OLD.status USING ERRCODE = 'TMS01';
   END IF;
   IF (NEW.weight_tons, NEW.rate_per_ton, NEW.factory_id, NEW.mine_id) IS DISTINCT FROM (OLD.weight_tons, OLD.rate_per_ton, OLD.factory_id, OLD.mine_id)
@@ -44,7 +45,7 @@ BEGIN
        AND NOT EXISTS (SELECT 1 FROM expenses WHERE trip_id = NEW.trip_id) THEN
       RAISE EXCEPTION 'This trip is closed. Reopen it before changing its costs.' USING ERRCODE = 'TMS01';
     END IF;
-  ELSIF (to_jsonb(NEW) - 'updated_at') IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at')
+  ELSIF (to_jsonb(NEW) - 'updated_at' - 'total_expense') IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at' - 'total_expense')
      AND EXISTS (SELECT 1 FROM trips WHERE id = OLD.trip_id AND status IN ('closed', 'cancelled')) THEN
     RAISE EXCEPTION 'This trip is closed. Reopen it before changing its costs.' USING ERRCODE = 'TMS01';
   END IF;
@@ -73,3 +74,26 @@ BEGIN
 END $$;
 CREATE TRIGGER vehicles_archive_guard BEFORE UPDATE ON vehicles FOR EACH ROW WHEN (OLD.is_active AND NOT NEW.is_active) EXECUTE FUNCTION guard_archive();
 CREATE TRIGGER drivers_archive_guard BEFORE UPDATE ON drivers FOR EACH ROW WHEN (OLD.is_active AND NOT NEW.is_active) EXECUTE FUNCTION guard_archive();
+
+-- Whose truck a trip used is part of the trip. Selling a truck, or changing its owner, used to rewrite what every old trip owed.
+ALTER TABLE trips ADD COLUMN hired_owner VARCHAR(140);
+ALTER TABLE trips DISABLE TRIGGER USER;
+UPDATE trips t SET hired_owner = COALESCE(NULLIF(TRIM(v.owner_name), ''), v.vehicle_no) FROM vehicles v WHERE v.id = t.vehicle_id AND v.ownership = 'market';
+ALTER TABLE trips ENABLE TRIGGER USER;
+CREATE FUNCTION trip_owner() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' OR NEW.vehicle_id IS DISTINCT FROM OLD.vehicle_id THEN
+    SELECT CASE WHEN ownership = 'market' THEN COALESCE(NULLIF(TRIM(owner_name), ''), vehicle_no) END INTO NEW.hired_owner FROM vehicles WHERE id = NEW.vehicle_id;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trips_owner BEFORE INSERT OR UPDATE ON trips FOR EACH ROW EXECUTE FUNCTION trip_owner();
+-- An owner's name filled in later is the same owner, so the account that stood under the truck number moves to the name.
+CREATE FUNCTION owner_named() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE trips SET hired_owner = TRIM(NEW.owner_name) WHERE vehicle_id = NEW.id AND hired_owner = OLD.vehicle_no;
+  UPDATE hire_payments SET owner_name = TRIM(NEW.owner_name) WHERE LOWER(TRIM(owner_name)) = LOWER(OLD.vehicle_no);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER vehicles_owner_named AFTER UPDATE ON vehicles FOR EACH ROW
+  WHEN (NULLIF(TRIM(OLD.owner_name), '') IS NULL AND NULLIF(TRIM(NEW.owner_name), '') IS NOT NULL) EXECUTE FUNCTION owner_named();

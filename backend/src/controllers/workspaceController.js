@@ -452,7 +452,7 @@ export function buildListQuery(config, reqQuery, { exportMode = false } = {}) {
   if (config.dateColumn && reqQuery.to) addCondition(where, values, `${config.dateColumn} <= ?`, reqQuery.to);
 
   const quickFilter = String(reqQuery.quickFilter || '');
-  if (quickFilter && config.quickFilters?.[quickFilter]) {
+  if (quickFilter && Object.hasOwn(config.quickFilters || {}, quickFilter)) {
     addCondition(where, values, config.quickFilters[quickFilter].clause);
   }
 

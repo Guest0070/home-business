@@ -1,4 +1,6 @@
 const num = (v) => Number(v || 0);
+/** Half a paisa goes up, the same way the server rounds (backend/src/utils/money.js). */
+export const toPaisa = (value) => Math.round(Number((num(value) * 100).toPrecision(15))) / 100;
 export const money = (value) => `${num(value) < 0 ? '−' : ''}₹${Math.abs(num(value)).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 export const moneyExact = (value) => `${num(value) < 0 ? '−' : ''}₹${Math.abs(num(value)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** ₹12.4 L, ₹1.06 Cr */
@@ -23,7 +25,7 @@ export const date = (text) => {
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) });
 };
 export const fullDate = (text) => (text ? asDate(text).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '–');
-export const dateTime = (value) => (value ? new Date(value).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '–');
+export const dateTime = (value) => (value ? new Date(value).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '–');
 export const since = (value) => {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(value)) / 60000));
   if (minutes < 60) return `${minutes} min`;

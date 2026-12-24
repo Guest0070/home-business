@@ -21,6 +21,16 @@ export async function saveFile(blob, name) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+/** Browsers offer their clipboard only on https. On the office network the older way still works. */
+export async function copyText(text) {
+  if (navigator.clipboard) { await navigator.clipboard.writeText(text); return; }
+  const box = Object.assign(document.createElement('textarea'), { value: text });
+  document.body.append(box);
+  box.select();
+  const done = document.execCommand('copy');
+  box.remove();
+  if (!done) throw new Error('Copying is not allowed here');
+}
 export const printPage = () => (native ? tell({ type: 'print', name: document.title }) : window.print());
 
 /** The phone's back button closes an open window first. Returns true when it did. */

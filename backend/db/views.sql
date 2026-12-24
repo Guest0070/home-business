@@ -4,7 +4,7 @@ CREATE VIEW trip_financials AS
 SELECT
   t.id, t.trip_date, t.lr_number, t.status, t.loaded_at, t.delivered_at, t.closed_at, t.cancel_reason, t.pod_received,
   t.driver_id, t.driver_name, d.phone AS driver_phone, d.status AS driver_status,
-  t.vehicle_id, v.vehicle_no, v.ownership, v.owner_name,
+  t.vehicle_id, v.vehicle_no, CASE WHEN t.hired_owner IS NULL THEN 'own' ELSE 'market' END AS ownership, COALESCE(t.hired_owner, v.owner_name) AS owner_name,
   t.delivery_order_id, dord.do_number,
   t.mine_id, m.name AS mine_name, t.factory_id, f.name AS factory_name,
   t.route_id, t.distance_km, t.weight_tons, t.rate_per_ton, t.received_tons,
@@ -123,19 +123,18 @@ LEFT JOIN (SELECT driver_id, SUM(amount) FILTER (WHERE kind = 'advance') AS give
   FROM driver_advances GROUP BY driver_id) a ON a.driver_id = d.id
 LEFT JOIN (SELECT t.driver_id, SUM(e.driver_allowance + e.other_expenses
     + CASE WHEN e.diesel_by_driver THEN e.diesel_cost ELSE 0 END + CASE WHEN e.toll_by_driver THEN e.toll ELSE 0 END) AS spent
-  FROM trips t JOIN expenses e ON e.trip_id = t.id JOIN vehicles v ON v.id = t.vehicle_id
-  WHERE t.status <> 'cancelled' AND v.ownership = 'own' AND EXISTS (SELECT 1 FROM driver_advances da WHERE da.trip_id = t.id)
+  FROM trips t JOIN expenses e ON e.trip_id = t.id
+  WHERE t.status <> 'cancelled' AND t.hired_owner IS NULL AND EXISTS (SELECT 1 FROM driver_advances da WHERE da.trip_id = t.id AND da.driver_id = t.driver_id)
   GROUP BY t.driver_id) s ON s.driver_id = d.id
 LEFT JOIN (SELECT driver_id, SUM(paid_amount) AS fines FROM traffic_challans
   WHERE status = 'paid' AND recover_from_driver AND driver_id IS NOT NULL GROUP BY driver_id) c ON c.driver_id = d.id;
 
 CREATE VIEW hire_ledger AS
 WITH owed AS (
-  SELECT LOWER(COALESCE(NULLIF(TRIM(v.owner_name), ''), v.vehicle_no)) AS owner_key,
-    MIN(COALESCE(NULLIF(TRIM(v.owner_name), ''), v.vehicle_no)) AS owner_name, MAX(v.owner_phone) AS owner_phone,
+  SELECT LOWER(t.hired_owner) AS owner_key, MIN(t.hired_owner) AS owner_name, MAX(v.owner_phone) AS owner_phone,
     COUNT(*)::INT AS trips, SUM(e.hire_charges) AS hire
   FROM trips t JOIN vehicles v ON v.id = t.vehicle_id JOIN expenses e ON e.trip_id = t.id
-  WHERE v.ownership = 'market' AND t.status <> 'cancelled' AND e.hire_charges > 0 GROUP BY 1),
+  WHERE t.hired_owner IS NOT NULL AND t.status <> 'cancelled' AND e.hire_charges > 0 GROUP BY 1),
 paid AS (
   SELECT LOWER(TRIM(owner_name)) AS owner_key, MIN(owner_name) AS owner_name,
     SUM(amount) FILTER (WHERE kind = 'payment') AS paid, SUM(amount) FILTER (WHERE kind = 'tds') AS tds,

@@ -9,26 +9,49 @@ export const whenSignedOut = (fn) => { onSignedOut = fn; };
 export const getToken = () => { try { return localStorage.getItem(tokenKey); } catch { return null; } };
 export const setToken = (token) => { try { if (token) localStorage.setItem(tokenKey, token); else localStorage.removeItem(tokenKey); } catch { /* private window */ } };
 
+/** Whose login the saved token is. Null when it cannot be read. */
+export const tokenUser = () => { try { return JSON.parse(atob(getToken().split('.')[1].replaceAll('-', '+').replaceAll('_', '/'))).id || null; } catch { return null; } };
+
+// A save whose answer never came may have reached the office. Pressing Save again within a few minutes
+// sends the same id, so the server answers for the first one instead of making a second payment or trip.
+const unanswered = new Map();
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+const describe = (path, body, form) => `${path} ${body ? JSON.stringify(body) : ''} ${form ? [...form].map(([k, v]) => (v instanceof File ? `${v.name}:${v.size}:${v.lastModified}` : `${k}=${v}`)).join() : ''}`;
+// A half-dead signal can leave a request hanging for ever, and with it the button that was pressed.
+const patience = (path, form) => (form || /backups|google|import|export/.test(path) ? 600000 : 45000);
+
 async function request(path, { method = 'GET', body, form } = {}) {
   const token = getToken();
   let response;
+  const same = method === 'POST' && describe(path, body, form);
+  const before = same && unanswered.get(same);
+  const id = before && Date.now() - before.at < 180000 ? before.id : newId();
+  const lost = () => { if (same) unanswered.set(same, { id, at: Date.now() }); };
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), patience(path, form));
   try {
     response = await fetch(`${base}${path}`, {
       method,
-      headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && { 'Content-Type': 'application/json' }) },
-      body: form || (body ? JSON.stringify(body) : undefined)
+      headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(body && { 'Content-Type': 'application/json' }), ...(same && { 'X-Request-Id': id }) },
+      body: form || (body ? JSON.stringify(body) : undefined),
+      signal: stop.signal
     });
   } catch {
-    throw new Error('Cannot reach the server. Check the internet or office network and try again.');
-  }
-  if (response.ok) return response;
+    lost();
+    throw Object.assign(new Error('Cannot reach the server. Check the internet or office network and try again.'), { offline: true });
+  } finally { clearTimeout(timer); }
+  if (response.ok) { unanswered.delete(same); return response; }
   let data = null;
   try { data = await response.json(); } catch { /* not JSON */ }
-  const error = new Error(data?.message || `The server refused the request (${response.status})`);
+  // Our server always explains itself. Anything else comes from a tunnel, proxy or Wi-Fi login page in between.
+  const ours = typeof data?.message === 'string';
+  if (!ours && response.status >= 500) lost(); else unanswered.delete(same);
+  const error = new Error(data?.message || (response.status >= 500 ? 'The office computer is not answering. It may be switched off.' : `The server refused the request (${response.status})`));
   error.status = response.status;
+  error.offline = !ours;
   error.fields = data?.details?.fields || {};
   error.details = data?.details;
-  if (response.status === 401 && token && path !== '/auth/login') onSignedOut(error.message);
+  if (response.status === 401 && ours && token && token === getToken() && path !== '/auth/login') onSignedOut(error.message);
   throw error;
 }
 

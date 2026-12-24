@@ -21,6 +21,13 @@ export function uploadFile(extensions, maxMb = 8) {
   });
 }
 
+/** Reads an Excel file, and says so plainly when it is locked, damaged or not Excel at all. */
+export async function openWorkbook(buffer) {
+  const workbook = new ExcelJS.Workbook();
+  try { await workbook.xlsx.load(buffer); } catch { throw new ApiError(400, 'This file could not be opened. Save it again in Excel as .xlsx, without a password.'); }
+  return workbook;
+}
+
 export async function sendWorkbook(res, workbook, filename) {
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

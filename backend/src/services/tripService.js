@@ -39,7 +39,7 @@ async function byIdOrName(client, table, id, name, label) {
 
 async function resolveVehicle(client, input) {
   const id = given(input.vehicle_id) ? input.vehicle_id
-    : (await client.query('SELECT id FROM vehicles WHERE UPPER(vehicle_no) = UPPER($1)', [String(input.vehicle_no || '').trim()])).rows[0]?.id;
+    : (await client.query("SELECT id FROM vehicles WHERE UPPER(REGEXP_REPLACE(vehicle_no, '[[:space:]-]', '', 'g')) = $1", [String(input.vehicle_no || '').toUpperCase().replace(/[\s-]/g, '')])).rows[0]?.id;
   const row = id && (await client.query('SELECT * FROM vehicle_overview WHERE id = $1', [id])).rows[0];
   if (!row) throw new ApiError(400, given(input.vehicle_no) ? `Truck ${input.vehicle_no} was not found` : 'Choose a truck');
   return row;
@@ -135,8 +135,10 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
     if (!order) throw new ApiError(400, 'That delivery order was not found');
     if (order.status === 'cancelled' && order.id !== old?.delivery_order_id) throw new ApiError(400, `D.O. ${order.do_number} is cancelled`);
   }
-  const mine = await byIdOrName(client, 'mines', order?.mine_id || (given(input.mine_name) ? null : pick('mine_id')), input.mine_name, 'Mine');
-  const party = await byIdOrName(client, 'factories', order?.factory_id || (given(input.factory_name) ? null : pick('factory_id')), input.factory_name, 'Party');
+  // A D.O. sets the mine and party when it is chosen. Changing the D.O. later must not move the freight of trips already made on it.
+  const chosen = order && order.id !== old?.delivery_order_id ? order : null;
+  const mine = await byIdOrName(client, 'mines', chosen?.mine_id || (given(input.mine_name) ? null : pick('mine_id')), input.mine_name, 'Mine');
+  const party = await byIdOrName(client, 'factories', chosen?.factory_id || (given(input.factory_name) ? null : pick('factory_id')), input.factory_name, 'Party');
   const route = mine && party ? (await client.query('SELECT * FROM routes WHERE mine_id = $1 AND factory_id = $2', [mine.id, party.id])).rows[0] : null;
   const sameRoute = old && old.mine_id === (mine?.id ?? null) && old.factory_id === (party?.id ?? null);
 
@@ -214,7 +216,7 @@ export async function moveTrip(client, id, { status, weight_tons: weight, receiv
   await client.query(
     `UPDATE trips SET status = $1::trip_status, weight_tons = $2, received_tons = COALESCE($3, received_tons),
       loaded_at = CASE WHEN $1::text = 'in_transit' THEN COALESCE(loaded_at, $6::timestamptz, NOW()) WHEN $1::text IN ('planned', 'loading') THEN NULL ELSE loaded_at END,
-      delivered_at = CASE WHEN $1::text = 'delivered' THEN COALESCE(delivered_at, GREATEST($6::timestamptz, loaded_at), NOW()) WHEN $1::text IN ('planned', 'loading', 'in_transit') THEN NULL ELSE delivered_at END,
+      delivered_at = CASE WHEN $1::text = 'delivered' THEN COALESCE(delivered_at, GREATEST(COALESCE($6::timestamptz, NOW()), loaded_at)) WHEN $1::text IN ('planned', 'loading', 'in_transit') THEN NULL ELSE delivered_at END,
       pod_received = CASE WHEN $1::text IN ('planned', 'loading', 'in_transit') THEN FALSE ELSE pod_received END,
       closed_at = CASE WHEN $1::text = 'closed' THEN NOW() ELSE NULL END,
       cancel_reason = CASE WHEN $1::text = 'cancelled' THEN $4 ELSE NULL END, updated_at = NOW()

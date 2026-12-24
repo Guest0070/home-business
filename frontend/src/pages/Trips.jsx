@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api, queryString } from '../lib/api.js';
 import { addDays, date, dateTime, haltTypes, money, moneyExact, moneyShort, number, route, since, stages, today, tons, words } from '../lib/format.js';
 import { go, useCan, useDebounced, useLoad, useRoute } from '../lib/hooks.js';
@@ -24,6 +24,7 @@ export function TripForm({ trip, copy, onClose, onSaved }) {
   const lists = useMasters('vehicles', 'drivers', 'mines', 'factories', 'orders', 'routes');
   const { toast } = useFeedback();
   const seeMoney = can('money.view');
+  const [seen] = useState(trip?.updated_at); // the page behind refreshes by itself, but this form shows the trip as it was when it opened
   if (!lists) return <Dialog title={trip ? 'Edit trip' : 'New trip'} onClose={onClose}><p className="quiet">Loading trucks and drivers…</p></Dialog>;
   const source = trip || copy;
   const initial = { ...editable(source, [...tripKeys, ...costKeys]) };
@@ -71,7 +72,8 @@ export function TripForm({ trip, copy, onClose, onSaved }) {
         input.expense = Object.fromEntries(costKeys.filter((k) => seeMoney || k !== 'hire_charges').map((k) => [k, typeof f[k] === 'boolean' ? f[k] : f[k] === '' ? 0 : f[k]]).filter(([k, v]) => !k.endsWith('_by_driver') || typeof v === 'boolean'));
         if (!seeMoney) { delete input.rate_per_ton; delete input.return_rate_per_ton; }
         if (!f.driver_id) { delete input.driver_id; input.driver_name = f.driver_name; }
-        if (!trip) input.status = f.status;
+        if (trip) input.updated_at = seen;
+        else input.status = f.trip_date < today() && !['delivered', 'in_transit'].includes(f.status) ? 'delivered' : f.status; // a draft can be from yesterday
         const saved = trip ? await api.put(`/trips/${trip.id}`, input) : await api.post('/trips', input);
         toast(trip ? 'Trip saved' : `Trip ${saved.lr_number} saved`);
         onSaved(saved);
@@ -141,6 +143,7 @@ function Detail({ id }) {
   const { attempt, confirm } = useFeedback();
   const [open, setOpen] = useState('');
   const t = load.data;
+  const costsBefore = useMemo(() => t || {}, [open]); // what the costs form started from, so only real changes are sent
   const done = () => { setOpen(''); load.reload(); };
   const move = async (status, extra, message) => { if (await attempt(() => api.post(`/trips/${id}/status`, { status, ...extra }), message || `Trip is now ${stages[status].toLowerCase()}`)) done(); };
   if (!t) return <Page title="Trip" back={['trips', '#/trips']}><Loaded load={load}>{() => null}</Loaded></Page>;
@@ -201,7 +204,7 @@ function Detail({ id }) {
       {open === 'edit' && <TripForm trip={t} onClose={() => setOpen('')} onSaved={done} />}
       {open === 'copy' && <TripForm copy={t} onClose={() => setOpen('')} onSaved={(saved) => { setOpen(''); go(`/trips/${saved.id}`); }} />}
       {open === 'cash' && <CashForm driver={{ id: t.driver_id, name: t.driver_name }} trip={t} onClose={() => setOpen('')} onSaved={done} />}
-      {open === 'costs' && <FormDialog title="Trip costs" initial={Object.fromEntries(costKeys.map((k) => [k, typeof t[k] === 'boolean' ? t[k] : blankZero(t[k] ?? '')]))} fields={costFields({ market: t.ownership === 'market', seeMoney })} onClose={() => setOpen('')} onSave={async (f) => { await api.patch(`/trips/${id}/costs`, Object.fromEntries(Object.entries(f).filter(([k]) => seeMoney || k !== 'hire_charges').map(([k, v]) => [k, v === '' ? 0 : v]))); done(); }} />}
+      {open === 'costs' && <FormDialog title="Trip costs" initial={Object.fromEntries(costKeys.map((k) => [k, typeof costsBefore[k] === 'boolean' ? costsBefore[k] : blankZero(costsBefore[k] ?? '')]))} fields={costFields({ market: t.ownership === 'market', seeMoney })} onClose={() => setOpen('')} onSave={async (f) => { await api.patch(`/trips/${id}/costs`, Object.fromEntries(Object.entries(f).filter(([k]) => seeMoney || k !== 'hire_charges').map(([k, v]) => [k, v === '' ? 0 : v]).filter(([k, v]) => (typeof v === 'boolean' ? v !== Boolean(costsBefore[k]) : Number(v) !== Number(costsBefore[k] || 0))))); done(); }} />}
       {open === 'halt' && <FormDialog title="The truck has stopped" initial={{ halt_type: 'breakdown' }} fields={[{ name: 'halt_type', label: 'Why', type: 'select', options: Object.entries(haltTypes) }, { name: 'location', label: 'Where' }, { name: 'notes', label: 'What happened', type: 'textarea', wide: true }]} onClose={() => setOpen('')} onSave={async (f) => { await api.post(`/trips/${id}/halts`, f); done(); }} />}
       {open === 'in_transit' && <FormDialog title="Truck has left the mine" saveLabel="Truck has left" initial={{ weight_tons: t.weight_tons || '' }} fields={[{ name: 'weight_tons', label: 'Loaded weight, tons', type: 'number', hint: 'From the loading slip' }]} onClose={() => setOpen('')} onSave={async (f) => { await api.post(`/trips/${id}/status`, { status: 'in_transit', ...f }); done(); }} />}
       {open === 'delivered' && <FormDialog title="Mark delivered" saveLabel="Mark delivered" initial={{ received_tons: '' }} fields={[{ name: 'received_tons', label: 'Received weight, tons', type: 'number', hint: (f) => { const gap = Number(t.weight_tons) - Number(f.received_tons); return f.received_tons && t.weight_tons ? (gap > 0 ? `${tons(gap)} short of the loaded ${tons(t.weight_tons)}` : 'No shortage') : 'From the unloading slip. You can add it later.'; } }]} onClose={() => setOpen('')} onSave={async (f) => { await api.post(`/trips/${id}/status`, { status: 'delivered', ...f }); done(); }} />}

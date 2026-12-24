@@ -20,6 +20,25 @@ const tone = (value, column) => {
   return '';
 };
 
+/** People write 1,200 and 24/12/2026. The server wants 1200 and 2026-12-24. */
+const asTyped = (column, value) => {
+  if (typeof value !== 'string') return value;
+  if (['number', 'money'].includes(column.type)) return value.replace(/[₹,\s]/g, '');
+  const d = column.type === 'date' && value.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  return d ? `${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}` : value;
+};
+/** Excel wraps a cell that has a line break in quotes, so lines cannot simply be split. */
+export function pastedCells(text) {
+  const rows = [[]];
+  const pattern = /(?:"((?:[^"]|"")*)"|([^\t\r\n]*))(\t|\r?\n|$)/gy;
+  for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
+    rows[rows.length - 1].push(m[1] === undefined ? m[2] : m[1].replaceAll('""', '"'));
+    if (!m[3] || pattern.lastIndex >= text.length) break;
+    if (m[3] !== '\t') rows.push([]);
+  }
+  return rows;
+}
+
 function Grid({ table, rows, sort, onSort, onSave, onPaste, onUndo, onHistory }) {
   const [at, setAt] = useState([0, 0]);
   const [edit, setEdit] = useState(null);
@@ -28,13 +47,16 @@ function Grid({ table, rows, sort, onSort, onSave, onPaste, onUndo, onHistory })
   const cols = table.columns;
   const offsets = useMemo(() => { let left = 0; return cols.map((c) => { if (!c.pinned) return null; const x = left; left += c.width || 128; return x; }); }, [cols]);
   const move = (r, c) => { const next = [Math.max(0, Math.min(rows.length - 1, at[0] + r)), Math.max(0, Math.min(cols.length - 1, at[1] + c))]; setAt(next); requestAnimationFrame(() => box.current?.querySelector('td.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })); };
-  const start = (r, c, seed) => { const col = cols[c]; if (!col?.editable || !rows[r]) return; finished.current = false; setEdit({ r, c, value: seed ?? (rows[r][col.key] ?? '') }); };
-  const commit = (direction) => { if (finished.current || !edit) return; finished.current = true; const { r, c, value } = edit; setEdit(null); box.current?.focus(); onSave(rows[r], cols[c], value); if (direction) move(...direction); };
+  const start = (r, c, seed) => { const col = cols[c]; if (!col?.editable || !rows[r]) return; finished.current = false; setEdit({ row: rows[r], c, value: seed ?? (rows[r][col.key] ?? '') }); };
+  const commit = (direction) => { if (finished.current || !edit) return; finished.current = true; const { row, c, value } = edit; setEdit(null); box.current?.focus(); onSave(row, cols[c], value); // the row itself, because the list may have been sorted or searched meanwhile
+     if (direction) move(...direction); };
+  // If the row leaves the page while someone is typing in it, keep what was typed.
+  useEffect(() => { if (edit && !rows.some((r) => r.id === edit.row.id)) commit(); }, [rows]);
   const cancel = () => { finished.current = true; setEdit(null); box.current?.focus(); };
   const key = (e) => {
     if (edit) return;
     const arrows = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); onUndo(); } else if (arrows[e.key]) { e.preventDefault(); move(...arrows[e.key]); } else if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); start(...at); } else if (e.key === 'Delete' && cols[at[1]]?.editable) { e.preventDefault(); onSave(rows[at[0]], cols[at[1]], ''); } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); start(...at, ['enum', 'boolean', 'date'].includes(cols[at[1]]?.type) ? undefined : e.key); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); onUndo(); } else if (arrows[e.key]) { e.preventDefault(); move(...arrows[e.key]); } else if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); start(...at); } else if (e.key === 'Delete' && cols[at[1]]?.editable) { e.preventDefault(); onSave(rows[at[0]], cols[at[1]], ''); } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); start(...at, e.key === ' ' || ['enum', 'boolean', 'date'].includes(cols[at[1]]?.type) ? undefined : e.key); }
   };
   const editor = (col) => {
     const common = { autoFocus: true, value: String(edit.value ?? ''), onBlur: () => commit(), onKeyDown: (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); commit([1, 0]); } else if (e.key === 'Tab') { e.preventDefault(); commit([0, e.shiftKey ? -1 : 1]); } else if (e.key === 'Escape') cancel(); }, 'aria-label': col.label };
@@ -42,9 +64,9 @@ function Grid({ table, rows, sort, onSort, onSave, onPaste, onUndo, onHistory })
     return <input {...common} type={col.type === 'date' ? 'date' : 'text'} inputMode={['number', 'money'].includes(col.type) ? 'decimal' : undefined} onChange={(e) => setEdit({ ...edit, value: e.target.value })} />;
   };
   return (
-    <div className="sheet-wrap" ref={box} tabIndex={0} role="grid" aria-label={table.label} aria-rowcount={rows.length} onKeyDown={key} onPaste={(e) => { if (edit) return; e.preventDefault(); onPaste(at[0], at[1], e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n$/, '').split('\n').map((l) => l.split('\t'))); }}>
+    <div className="sheet-wrap" ref={box} tabIndex={0} role="grid" aria-label={table.label} aria-rowcount={rows.length} onKeyDown={key} onPaste={(e) => { if (edit) return; e.preventDefault(); onPaste(at[0], at[1], pastedCells(e.clipboardData.getData('text/plain'))); }}>
       <table className="sheet"><thead><tr>{cols.map((c, i) => <th key={c.key} className={c.pinned ? 'pin' : ''} style={{ minWidth: c.width, maxWidth: c.width, left: offsets[i] ?? undefined }}><button type="button" tabIndex={-1} onClick={() => onSort(c.key)}>{c.label}{sort.sortBy === c.key ? (sort.sortDir === 'desc' ? ' ▼' : ' ▲') : ''}</button></th>)}</tr></thead>
-        <tbody>{rows.map((row, r) => <tr key={row.id}>{cols.map((c, i) => { const editing = edit?.r === r && edit.c === i; const active = at[0] === r && at[1] === i; return <td key={c.key} role="gridcell" aria-selected={active} className={[c.pinned && 'pin', active && 'active', editing && 'editing', !c.editable && 'fixed', ['number', 'money'].includes(c.type) && 'right', tone(row[c.key], c)].filter(Boolean).join(' ')} style={{ minWidth: c.width, maxWidth: c.width, left: offsets[i] ?? undefined }} title={c.editable ? undefined : 'Changed on its own screen'} onClick={() => { setAt([r, i]); if (!edit) box.current.focus(); }} onDoubleClick={() => start(r, i)} onContextMenu={(e) => { e.preventDefault(); onHistory(row); }}>{editing ? editor(c) : show(row[c.key], c)}</td>; })}</tr>)}</tbody></table>
+        <tbody>{rows.map((row, r) => <tr key={row.id}>{cols.map((c, i) => { const editing = edit?.row.id === row.id && edit.c === i; const active = at[0] === r && at[1] === i; return <td key={c.key} role="gridcell" aria-selected={active} className={[c.pinned && 'pin', active && 'active', editing && 'editing', !c.editable && 'fixed', ['number', 'money'].includes(c.type) && 'right', tone(row[c.key], c)].filter(Boolean).join(' ')} style={{ minWidth: c.width, maxWidth: c.width, left: offsets[i] ?? undefined }} title={c.editable ? undefined : 'Changed on its own screen'} onClick={() => { setAt([r, i]); if (!edit) box.current.focus(); }} onDoubleClick={() => start(r, i)} onContextMenu={(e) => { e.preventDefault(); onHistory(row); }}>{editing ? editor(c) : show(row[c.key], c)}</td>; })}</tr>)}</tbody></table>
       {!rows.length && <p className="empty">No rows match.</p>}
     </div>
   );
@@ -57,11 +79,11 @@ function GoogleSheets({ table, onChanged }) {
   const s = load.data;
   const linked = s?.connectedSheets.find((x) => x.table_key === table.key);
   if (!s) return null;
-  if (!s.configured) return <Panel title="Google Sheets"><p className="quiet">Not set up on this server. DEPLOYMENT.md lists the three Google settings it needs.</p></Panel>;
+  if (!s.configured) return <Panel title="Google Sheets"><p className="quiet">Not set up on this server. backend/.env.example on the server lists the Google settings it needs.</p></Panel>;
   const issues = preview ? [...preview.invalidRows, ...preview.conflicts] : [];
   return (
     <Panel title="Google Sheets" note={linked ? `${linked.name}, last sent ${dateTime(linked.last_pushed_at)}` : 'Work on this list in a linked Google Sheet. Nothing comes back without your say.'} actions={!s.connected ? <Button onClick={() => attempt(async () => { window.open((await api.get('/google/auth-url')).url, '_blank', 'noopener'); }, 'Sign in on the Google page, then refresh this one')}>Connect Google</Button> : linked ? <><a className="btn btn-plain" href={linked.spreadsheet_url} target="_blank" rel="noreferrer">Open</a><Button onClick={() => attempt(() => api.post(`/google/connected-sheets/${linked.id}/push`), (r) => `${r.rowsExported} rows sent`).then(load.reload)}>Send app data</Button><Button onClick={() => attempt(async () => setPreview(await api.post(`/google/connected-sheets/${linked.id}/preview`)))}>Check for changes</Button></> : <Button onClick={() => attempt(() => api.post(`/google/connected-sheets/${table.key}`), 'Google Sheet created').then(load.reload)}>Create linked sheet</Button>}>
-      {preview && <div className="stack"><p>{preview.summary.newRecords} new, {preview.summary.updatedRecords} changed, {preview.summary.deletedRecords} removed in the sheet (never deleted here).</p>{issues.length > 0 && <Notice>{issues.slice(0, 6).map((i) => <div key={`${i.rowNumber}${i.reason}`}>Row {i.rowNumber}: {i.reason}</div>)}</Notice>}<div className="actions"><Button onClick={() => setPreview(null)}>Close</Button><Button kind="primary" disabled={issues.length > 0} onClick={() => attempt(() => api.post(`/google/connected-sheets/${linked.id}/confirm`, { preview_id: preview.previewId }), (r) => `${r.created} added, ${r.updated} changed`).then((r) => { if (r) { setPreview(null); load.reload(); onChanged(); } })}>Bring changes into the app</Button></div></div>}
+      {preview && <div className="stack"><p>{preview.summary.newRecords} new, {preview.summary.updatedRecords} changed, {preview.summary.deletedRecords} removed in the sheet (never deleted here).</p>{issues.length > 0 && <Notice>{issues.slice(0, 6).map((i) => <div key={`${i.rowNumber}${i.reason}`}>Row {i.rowNumber}: {i.reason}</div>)}</Notice>}<div className="actions"><Button onClick={() => setPreview(null)}>Close</Button><Button kind="primary" disabled={issues.length > 0} onClick={() => attempt(() => api.post(`/google/connected-sheets/${linked.id}/confirm`, { preview_id: preview.previewId }), (r) => (r.message.includes('could not') ? r.message : `${r.created} added, ${r.updated} changed`)).then((r) => { if (r) { setPreview(null); load.reload(); onChanged(); } })}>Bring changes into the app</Button></div></div>}
     </Panel>
   );
 }
@@ -79,26 +101,32 @@ export default function Sheet() {
   const undo = useRef([]);
   const [history, setHistory] = useState(null);
   const [name, setName] = useState('');
-  useEffect(() => { if (load.data) setRows(load.data.rows); }, [load.data]);
+  const latest = useRef([]);
+  const line = useRef(Promise.resolve());
+  const showRows = (list) => { latest.current = list; setRows(list); };
+  useEffect(() => { if (load.data) showRows(load.data.rows); }, [load.data]);
   const table = load.data?.table.key === key ? load.data.table : null;
   const set = (patch) => setView((v) => ({ ...v, page: 1, ...patch }));
-  const save = useCallback(async (row, column, value, remember = true) => {
+  // One save at a time, in the order they were typed, each compared with what the last one left behind.
+  const save = useCallback((edited, column, typed, remember = true) => { const work = async () => {
+    const value = asTyped(column, typed);
+    const row = latest.current.find((r) => r.id === edited.id) || edited;
     const old = row[column.key];
     if (String(old ?? '') === String(value ?? '')) return true;
     const result = await attempt(() => api.patch(`/workspace/${key}/${row.id}`, { field: column.key, value }));
     if (!result) return false;
-    setRows((all) => all.map((r) => (r.id === row.id ? result.row : r)));
-    if (remember) undo.current = [{ row: result.row, column, old }, ...undo.current].slice(0, 50);
+    showRows(latest.current.map((r) => (r.id === row.id ? result.row : r)));
+    if (remember) undo.current = [{ row: result.row, column, old, made: result.row[column.key] }, ...undo.current].slice(0, 600);
     return true;
-  }, [attempt, key]);
+  }; line.current = line.current.then(work, work); return line.current; }, [attempt, key]);
   const paste = async (r, c, cells) => {
-    const work = cells.flatMap((line, y) => line.map((value, x) => ({ row: rows[r + y], column: table.columns[c + x], value: ['number', 'money'].includes(table.columns[c + x]?.type) ? value.replace(/[₹,\s]/g, '') : value.trim() }))).filter((w) => w.row && w.column?.editable);
+    const work = cells.flatMap((line, y) => line.map((value, x) => ({ row: rows[r + y], column: table.columns[c + x], value: value.trim() }))).filter((w) => w.row && w.column?.editable);
     if (work.length > 300) { toast('Paste up to 300 cells at a time', 'red'); return; }
     let done = 0;
     for (const w of work) { if (!(await save(w.row, w.column, w.value))) break; done += 1; }
     toast(done === work.length ? `${done} cells pasted` : `Stopped after ${done} of ${work.length} cells. Fix that cell and paste the rest.`, done === work.length ? 'green' : 'red');
   };
-  const undoLast = async () => { const last = undo.current.shift(); if (!last) { toast('Nothing to undo', 'amber'); return; } const now = rows.find((r) => r.id === last.row.id) || last.row; if (await save(now, last.column, last.old, false)) toast(`${last.column.label} put back`); };
+  const undoLast = async () => { const last = undo.current.shift(); if (!last) { toast('Nothing to undo', 'amber'); return; } const now = rows.find((r) => r.id === last.row.id) || last.row; if (String(now[last.column.key] ?? '') !== String(last.made ?? '')) { toast(`${last.column.label} was changed again since, so it was left alone`, 'amber'); return; } if (await save(now, last.column, last.old, false)) toast(`${last.column.label} put back`); else undo.current.unshift(last); };
   return (
     <Page title="Spreadsheet" note="Click a cell and type. Enter moves down, Tab moves right, Ctrl+Z undoes, and you can paste from Excel. Grey cells are changed on their own screen. Right-click a row to see its past edits.">
       <Loaded load={tables}>{({ tables: list }) => <div className="stack">

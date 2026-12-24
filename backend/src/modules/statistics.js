@@ -75,7 +75,7 @@ export async function loadStatistics(fromGiven, toGiven) {
       FROM own o LEFT JOIN (SELECT id, COUNT(*)::INT AS n FROM days GROUP BY id) d ON d.id = o.id LEFT JOIN (SELECT id, COUNT(*)::INT AS n FROM busy GROUP BY id) b ON b.id = o.id
       LEFT JOIN (SELECT vehicle_id, COUNT(*)::INT AS trips, SUM(freight) AS freight, SUM(profit) AS profit, ${kmpl} AS kmpl FROM trip_financials WHERE ${live} GROUP BY vehicle_id) t ON t.vehicle_id = o.id
       LEFT JOIN (SELECT vehicle_id, SUM(total_cost) AS cost FROM maintenance_jobs WHERE opened_on BETWEEN $1 AND $2 GROUP BY vehicle_id) m ON m.vehicle_id = o.id ORDER BY net_profit DESC, o.vehicle_no`, args),
-    query(`SELECT p.id AS factory_id, p.name AS factory_name, p.credit_days, COALESCE(b.freight, 0) AS freight, COALESCE(b.trips, 0) AS trips, l.pending_balance, l.overdue_amount, d.days_to_pay
+    query(`SELECT p.id AS factory_id, p.name AS factory_name, COALESCE(p.credit_days, (SELECT credit_days FROM company_settings)) AS credit_days, COALESCE(b.freight, 0) AS freight, COALESCE(b.trips, 0) AS trips, l.pending_balance, l.overdue_amount, d.days_to_pay
       FROM factories p JOIN party_ledger l ON l.factory_id = p.id
       LEFT JOIN (SELECT factory_id, SUM(amount) AS freight, COUNT(DISTINCT trip_id)::INT AS trips FROM billable_legs WHERE trip_date BETWEEN $1 AND $2 GROUP BY factory_id) b ON b.factory_id = p.id
       LEFT JOIN (SELECT i.factory_id, ROUND(SUM((y.payment_date - i.invoice_date) * a.amount) / NULLIF(SUM(a.amount), 0), 0)::INT AS days_to_pay FROM payment_invoice_allocations a JOIN payments y ON y.id = a.payment_id JOIN invoices i ON i.id = a.invoice_id

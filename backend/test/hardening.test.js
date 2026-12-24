@@ -98,6 +98,7 @@ test('a closed trip takes no new costs, even when it had none', async () => {
   const t = await trip();
   await query('DELETE FROM expenses WHERE trip_id = $1', [t.id]);
   ok(await move(t.id, 'closed'));
+  ok(await owner.patch(`/trips/${t.id}/papers`, { pod_received: true })); // the slip can still turn up later
   refused(await owner.patch(`/trips/${t.id}/costs`, { toll: 500 }), 409, /closed/);
   refused(await owner.patch(`/workspace/trip_costs/${t.id}`, { field: 'toll', value: 500 }), 409, /closed/);
 });
@@ -346,4 +347,84 @@ test('going back from delivered clears the slip tick, and a truck mended on the 
   ok(await move(t.id, 'delivered')); ok(await owner.patch(`/trips/${t.id}/papers`, { pod_received: true }));
   ok(await move(t.id, 'in_transit')); ok(await move(t.id, 'delivered'));
   assert.equal(ok(await owner.get(`/trips/${t.id}`)).pod_received, false);
+});
+
+test('a trip delivered from the office gets the time it was delivered, not the time it left', async () => {
+  const t = await trip({ status: 'loading', trip_date: day(-1) });
+  ok(await move(t.id, 'in_transit'));
+  await query("UPDATE trips SET loaded_at = NOW() - INTERVAL '30 hours' WHERE id = $1", [t.id]);
+  ok(await move(t.id, 'delivered'));
+  const { hours } = await one('SELECT EXTRACT(EPOCH FROM delivered_at - loaded_at) / 3600 AS hours FROM trips WHERE id = $1', [t.id]);
+  assert.ok(Number(hours) > 29.9);
+});
+
+test('changing a D.O. does not move the freight of trips already made on it', async () => {
+  const a = await party(); const b = await party();
+  const o = ok(await owner.post('/delivery-orders', { do_number: 'DO-MOVE', issue_date: day(-2), factory_id: a.id, total_tons: 100 }), 201);
+  const t = await trip({ delivery_order_id: o.id, factory_id: a.id });
+  ok(await owner.put(`/delivery-orders/${o.id}`, { do_number: 'DO-MOVE', issue_date: day(-2), factory_id: b.id, total_tons: 100 }));
+  ok(await owner.put(`/trips/${t.id}`, { trip_date: t.trip_date, vehicle_id: t.vehicle_id, driver_id: t.driver_id, delivery_order_id: o.id, factory_id: a.id, weight_tons: 10, rate_per_ton: 100, notes: 'only a note' }));
+  assert.equal((await one('SELECT factory_id FROM trips WHERE id = $1', [t.id])).factory_id, a.id);
+  assert.equal((await trip({ delivery_order_id: o.id })).factory_id, b.id, 'a new trip follows the D.O.');
+});
+
+test('cash given to one driver never counts for another', async () => {
+  const a = await driver(); const b = await driver();
+  const t = await trip({ driver_id: a.id, expense: { driver_allowance: 400 } });
+  ok(await owner.post('/drivers/cash', { driver_id: a.id, trip_id: t.id, entry_date: today(), amount: 1000 }), 201);
+  ok(await owner.put(`/trips/${t.id}`, { trip_date: t.trip_date, vehicle_id: t.vehicle_id, driver_id: b.id, factory_id: t.factory_id, weight_tons: 10 }));
+  const held = async (d) => Number((await one('SELECT balance FROM driver_cash WHERE driver_id = $1', [d.id])).balance);
+  assert.deepEqual([await held(a), await held(b)], [1000, 0]);
+});
+
+test('what was owed for a hired truck stays owed when the truck changes hands', async () => {
+  const v = await truck({ ownership: 'market' }); const t = await trip({ vehicle_id: v.id, expense: { hire_charges: 20000 } });
+  ok(await move(t.id, 'closed'));
+  const owed = async () => (await query('SELECT owner_name, balance FROM hire_ledger WHERE balance <> 0 ORDER BY owner_name')).rows.map((r) => [r.owner_name, Number(r.balance)]);
+  assert.deepEqual(await owed(), [[v.vehicle_no, 20000]]);
+  const save = async (patch) => ok(await owner.put(`/vehicles/${v.id}`, { vehicle_no: v.vehicle_no, ownership: 'market', ...patch }));
+  await save({ owner_name: 'Ramesh Roadways' });
+  assert.deepEqual(await owed(), [['Ramesh Roadways', 20000]], 'a name filled in later is the same owner');
+  ok(await owner.post('/hire/payments', { owner_name: 'Ramesh Roadways', payment_date: today(), amount: 5000 }), 201);
+  await save({ owner_name: 'Suresh' });
+  assert.deepEqual(await owed(), [['Ramesh Roadways', 15000]]);
+  await save({ ownership: 'own', owner_name: '' });
+  assert.deepEqual(await owed(), [['Ramesh Roadways', 15000]]);
+  assert.equal(ok(await owner.get('/hire/statement?owner=ramesh%20roadways')).trips.length, 1);
+});
+
+test('a driver update sent twice is kept once, and an old one keeps its time', async () => {
+  const d = await driver(); const his = await login('driver', { driver_id: d.id });
+  const t = await trip({ status: 'in_transit', trip_date: day(-9), driver_id: d.id });
+  const at = new Date(Date.now() - 8 * 86400000).toISOString();
+  const stop = { halt_type: 'breakdown', at };
+  await Promise.all([his.post(`/me/trips/${t.id}/halt`, stop), his.post(`/me/trips/${t.id}/halt`, stop)]);
+  ok(await his.post(`/me/trips/${t.id}/halt/end`, {}));
+  await his.post(`/me/trips/${t.id}/halt`, stop);
+  const halts = (await query('SELECT * FROM trip_halt_logs WHERE trip_id = $1', [t.id])).rows;
+  assert.equal(halts.length, 1);
+  assert.ok(halts[0].ended_at);
+  assert.equal(halts[0].started_at.toISOString(), at);
+  const photo = () => { const form = new FormData(); form.append('file', new Blob([Buffer.from('%PDF-1.4 same')]), 'a.pdf'); return his.post(`/me/trips/${t.id}/photo`, form); };
+  await Promise.all([photo(), photo(), photo(), photo()]);
+  assert.equal(Number((await one("SELECT COUNT(*) AS n FROM attachments WHERE entity_id = $1", [t.id])).n), 1);
+});
+
+test('files and values that make no sense are explained, not a server error', async () => {
+  for (const path of ['/trips/import/preview', '/vehicles/import/preview', '/drivers/import/preview', '/payments/reconciliation/preview', '/delivery-orders/import/preview']) {
+    const form = new FormData(); form.append('file', new Blob(['not a workbook']), 'x.xlsx');
+    refused(await owner.post(path, form), 400, /could not be opened/);
+  }
+  refused(await owner.post('/mines', { name: 'Bad\u0000name' }), 400);
+  ok(await owner.get('/workspace/trips?quickFilter=__proto__'));
+  const t = await trip();
+  refused(await bill(t, { invoice_date: '2126-05-01' }), 400, /year/);
+});
+
+test('a truck stored with spaces, and a trip saved without an LR, survive an Excel round trip', async () => {
+  const v = await truck(); await query("UPDATE vehicles SET vehicle_no = 'CG 04 SP 7777' WHERE id = $1", [v.id]);
+  const row = ['CG04SP7777', day(-1), 'Test Driver 1', 10];
+  assert.equal(ok(await owner.post('/trips/import', await sheet('Trips', ['lr_number', 'vehicle_no', 'trip_date', 'driver_name', 'weight_tons'], [['', ...row]]))).created, 1);
+  await query('UPDATE trips SET lr_number = NULL WHERE vehicle_id = $1', [v.id]);
+  assert.equal(ok(await owner.post('/trips/import', await sheet('Trips', ['lr_number', 'vehicle_no', 'trip_date', 'driver_name', 'weight_tons'], [['', 'CG 04 SP 7777', day(-1), 'Test Driver 1', 10]]))).failed, 1);
 });

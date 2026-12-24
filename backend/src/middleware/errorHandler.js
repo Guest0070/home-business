@@ -33,6 +33,9 @@ export function errorHandler(error, _req, res, _next) {
   else if (['40P01', '40001'].includes(error.code)) {
     statusCode = 409;
     message = 'Someone else was saving the same thing at that moment. Nothing was saved, please try again.';
+  } else if (['22021', '22P05'].includes(error.code)) {
+    statusCode = 400;
+    message = 'The text holds a character that cannot be saved';
   } else if (error.code === '22001') {
     statusCode = 400;
     message = 'One of the texts is too long';

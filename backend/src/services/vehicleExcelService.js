@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
 import { syncAssignments } from './driverStatus.js';
 import { ApiError } from '../utils/apiError.js';
-import { excelRows } from '../utils/upload.js';
+import { excelRows, openWorkbook } from '../utils/upload.js';
 import { normaliseText } from '../utils/excelValues.js';
 
 const columns = [
@@ -145,8 +145,7 @@ function buildSummary(rows) {
 }
 
 async function loadWorkbookRows(buffer) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await openWorkbook(buffer);
   const sheet = workbook.getWorksheet('Vehicles') || workbook.worksheets[0];
   if (!sheet) throw new ApiError(400, 'Workbook has no sheets');
   return buildSummaryRows(sheet);

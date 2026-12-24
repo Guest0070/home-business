@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
+import { openWorkbook } from '../utils/upload.js';
 import { toPaisa } from '../utils/money.js';
 import { normaliseText, parseDateText } from '../utils/excelValues.js';
 import { settleOldestFirst } from './billingService.js';
@@ -20,8 +21,7 @@ function getCell(row, headerMap, names) {
 }
 
 async function readReconciliationRows(buffer) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await openWorkbook(buffer);
   const sheet = workbook.getWorksheet('Reconciliation') || workbook.worksheets[0];
   if (!sheet) throw new ApiError(400, 'Workbook has no sheets');
 

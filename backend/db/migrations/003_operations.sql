@@ -68,17 +68,23 @@ UPDATE trips t SET return_party_id = f.id
 FROM factories f
 WHERE TRIM(COALESCE(t.return_party_name, '')) <> '' AND LOWER(f.name) = LOWER(TRIM(t.return_party_name));
 
+-- A trip dated in the future has not started.
+UPDATE trips SET status = 'planned' WHERE trip_date > CURRENT_DATE;
 -- Only a truck's newest trip, if it began in the last three days, can still be on the road.
 UPDATE trips t SET status = 'in_transit'
-WHERE t.trip_date >= CURRENT_DATE - 3
+WHERE t.trip_date BETWEEN CURRENT_DATE - 3 AND CURRENT_DATE
   AND NOT EXISTS (
-    SELECT 1 FROM trips n WHERE n.vehicle_id = t.vehicle_id
+    SELECT 1 FROM trips n WHERE n.vehicle_id = t.vehicle_id AND n.trip_date <= CURRENT_DATE
       AND (n.trip_date, n.created_at, n.id) > (t.trip_date, t.created_at, t.id));
 UPDATE trips SET delivered_at = trip_date::timestamptz WHERE status = 'delivered';
 UPDATE vehicles v SET status = 'available'
 WHERE status = 'on_trip' AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.vehicle_id = v.id AND t.status = 'in_transit');
 UPDATE drivers d SET status = 'available'
 WHERE status = 'on_duty' AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.driver_id = d.id AND t.status = 'in_transit');
+UPDATE vehicles v SET status = 'on_trip'
+WHERE status IN ('available', 'standby') AND EXISTS (SELECT 1 FROM trips t WHERE t.vehicle_id = v.id AND t.status = 'in_transit');
+UPDATE drivers d SET status = 'on_duty'
+WHERE status = 'available' AND EXISTS (SELECT 1 FROM trips t WHERE t.driver_id = d.id AND t.status = 'in_transit');
 ALTER TABLE trips ALTER COLUMN status SET DEFAULT 'planned';
 CREATE INDEX idx_trips_status ON trips(status);
 CREATE INDEX idx_trips_return_party ON trips(return_party_id);
@@ -95,7 +101,9 @@ ALTER TABLE expenses ADD COLUMN total_expense NUMERIC(14,2)
 ALTER TABLE bank_transactions ADD COLUMN link_kind VARCHAR(30);
 ALTER TABLE bank_transactions ADD COLUMN link_id UUID;
 ALTER TABLE bank_transactions ADD COLUMN matched_at TIMESTAMPTZ;
-UPDATE bank_transactions SET link_kind = 'payment', link_id = payment_id WHERE payment_id IS NOT NULL;
+-- One entry per payment. If the old app wrote two, the later one stays in the bank book for you to check, but is not tied to the payment.
+UPDATE bank_transactions b SET link_kind = 'payment', link_id = payment_id
+WHERE payment_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bank_transactions o WHERE o.payment_id = b.payment_id AND (o.created_at, o.id) < (b.created_at, b.id));
 UPDATE bank_transactions SET matched_at = created_at WHERE source_type = 'statement';
 CREATE UNIQUE INDEX idx_bank_transactions_link ON bank_transactions(link_kind, link_id) WHERE link_id IS NOT NULL;
 -- A second identical payment used to be dropped from the bank book. Put those entries back.

@@ -21,10 +21,10 @@ const columns = `t.id, t.trip_date, t.lr_number, t.status, t.vehicle_no, t.mine_
 // The phone keeps updates while there is no signal and sends them later, with the time they happened.
 // The same update can arrive twice when only the answer was lost, so a repeat is accepted quietly.
 const happened = z.string().datetime({ offset: true }).optional();
-const whenHappened = (text) => { const time = Date.parse(text || ''); return time <= Date.now() && time > Date.now() - 7 * 86400000 ? new Date(time) : null; };
+const whenHappened = (text, tripDate) => { const time = Date.parse(text || ''); return time <= Date.now() && time > Date.now() - 30 * 86400000 && (!tripDate || time > Date.parse(tripDate) - 86400000) ? new Date(time) : null; };
 const openHalt = async (id) => (await query('SELECT * FROM trip_halt_logs WHERE trip_id = $1 AND ended_at IS NULL', [id])).rows[0];
 async function ownTrip(req) {
-  const row = (await query('SELECT id, status FROM trips WHERE id = $1 AND driver_id = $2', [req.params.id, req.user.driver_id])).rows[0];
+  const row = (await query('SELECT id, status, trip_date FROM trips WHERE id = $1 AND driver_id = $2', [req.params.id, req.user.driver_id])).rows[0];
   if (!row) throw new ApiError(404, 'This trip is not yours');
   return row;
 }
@@ -51,11 +51,14 @@ router.post('/trips/:id/status', validate(idParam), validate(body({
   }
   const forward = { planned: ['loading'], loading: ['in_transit'], in_transit: ['delivered'] };
   if (!forward[trip.status]?.includes(req.body.status)) throw new ApiError(409, 'The office has already changed this trip. Refresh the page.');
-  await withTransaction((client) => moveTrip(client, trip.id, req.body, { at: whenHappened(req.body.at) }));
+  await withTransaction((client) => moveTrip(client, trip.id, req.body, { at: whenHappened(req.body.at, trip.trip_date) }));
   return { ok: true };
 }));
 router.post('/trips/:id/halt', validate(idParam), validate(body({ halt_type: z.enum(['breakdown', 'rto_stop', 'loading_delay', 'unloading_delay', 'other']), location: f.optText(240), notes: f.optText(500), at: happened })), handle(async (req) => {
   await ownTrip(req);
+  const at = whenHappened(req.body.at);
+  const again = at && (await query('SELECT * FROM trip_halt_logs WHERE trip_id = $1 AND reported_by = $2 AND started_at = $3', [req.params.id, req.user.id, at])).rows[0];
+  if (again) return again; // sent twice, and the stop may be over by now
   const open = await openHalt(req.params.id);
   if (open?.halt_type === req.body.halt_type && open.reported_by === req.user.id) return open;
   return startHalt(req.params.id, { ...req.body, at: whenHappened(req.body.at) }, req.user.id);

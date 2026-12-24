@@ -22,7 +22,7 @@ export const Tag = ({ value, children, tone }) => <span className={`tag tag-${to
 
 // ---------------------------------------------------------------- basics
 export function Button({ kind = 'plain', busy, icon: Icon, children, className = '', ...rest }) {
-  return <button type="button" className={`btn btn-${kind} ${className}`} disabled={busy || rest.disabled} {...rest}>{Icon && <Icon size={16} aria-hidden />}{busy ? 'Working…' : children}</button>;
+  return <button type="button" {...rest} className={`btn btn-${kind} ${className}`} disabled={busy || rest.disabled}>{Icon && <Icon size={16} aria-hidden />}{busy ? 'Working…' : children}</button>;
 }
 /** Less-used actions, tucked behind one button. */
 export function MoreMenu({ children, label = 'More' }) {
@@ -119,15 +119,28 @@ export function Dialog({ title, note, onClose, children, wide, foot }) {
   );
 }
 
+function Toast({ toast, onDone }) {
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => { const t = setTimeout(() => done.current(), toast.tone === 'red' ? 8000 : 3500); return () => clearTimeout(t); }, [toast.tone]);
+  return <div className={`toast toast-${toast.tone}`} role="status">{toast.message}<button type="button" aria-label="Dismiss" onClick={onDone}><X size={16} /></button></div>;
+}
+/** An open form covers the whole page, so messages are lifted above it, newest last. */
+function Toasts({ list, onDone }) {
+  const ref = useRef(null);
+  const newest = list[list.length - 1].id;
+  useEffect(() => { const node = ref.current; if (!node.showPopover) return; if (node.matches(':popover-open')) node.hidePopover(); node.showPopover(); }, [newest]);
+  return <div ref={ref} className="toasts" popover="manual">{list.map((t) => <Toast key={t.id} toast={t} onDone={() => onDone(t.id)} />)}</div>;
+}
+
 const Feedback = createContext(null);
 export const useFeedback = () => useContext(Feedback);
 /** toast('Saved') and await confirm({ title, action }) for the whole app. */
 export function FeedbackProvider({ children }) {
-  const [toast, setToast] = useState(null);
+  const [toasts, setToasts] = useState([]);
   const [ask, setAsk] = useState(null);
   const [text, setText] = useState('');
-  const show = useCallback((message, tone = 'green') => setToast({ message, tone, id: Date.now() }), []);
-  useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), toast.tone === 'red' ? 8000 : 3500); return () => clearTimeout(t); }, [toast]);
+  const show = useCallback((message, tone = 'green') => setToasts((list) => [...list.filter((t) => t.message !== message).slice(-3), { message, tone, id: Math.random() }]), []);
   const confirm = useCallback((options) => new Promise((resolve) => { setText(''); setAsk({ ...options, resolve }); }), []);
   /** Runs something that can fail, then says what happened. Returns undefined when it failed. */
   const attempt = useCallback(async (work, success) => {
@@ -152,7 +165,7 @@ export function FeedbackProvider({ children }) {
           {ask.reason && <label className="field"><span>{ask.reason}</span><input autoFocus value={text} maxLength={300} onChange={(e) => setText(e.target.value)} /></label>}
         </Dialog>
       )}
-      {toast && <div key={toast.id} className={`toast toast-${toast.tone}`} role="status">{toast.message}<button type="button" aria-label="Dismiss" onClick={() => setToast(null)}><X size={16} /></button></div>}
+      {toasts.length > 0 && <Toasts list={toasts} onDone={(id) => setToasts((all) => all.filter((t) => t.id !== id))} />}
     </Feedback.Provider>
   );
 }
@@ -163,6 +176,7 @@ export function Picker({ options, value, onChange, placeholder = 'Type to search
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
+  const [missed, setMissed] = useState('');
   const listId = useId();
   const box = useRef(null);
   const chosen = options.find((o) => o.id === value);
@@ -171,13 +185,17 @@ export function Picker({ options, value, onChange, placeholder = 'Type to search
   useEffect(() => { box.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' }); }, [active, open]);
   const showing = open ? text : (chosen?.label || (custom && typeof custom.value === 'string' ? custom.value : ''));
   return (
-    <div className="picker" ref={box} onBlur={(e) => {
+    <div className="picker" ref={box} data-missed={missed || undefined} onBlur={(e) => {
       if (box.current.contains(e.relatedTarget)) return;
-      if (open && custom && text.trim()) { const exact = found.find((o) => o.label.toLowerCase() === text.trim().toLowerCase()); if (exact) choose(exact); else custom.onChange(text.trim()); }
+      if (open && text.trim()) {
+        const exact = found.find((o) => o.label.toLowerCase().replace(/\s/g, '') === text.toLowerCase().replace(/\s/g, ''));
+        if (exact) choose(exact); else if (custom) custom.onChange(text.trim()); else if (found.length === 1) choose(found[0]);
+        else setMissed(text.trim());
+      }
       setOpen(false); setText('');
     }}>
       <input id={id} role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-invalid={invalid || undefined} autoComplete="off" placeholder={open && chosen ? chosen.label : placeholder} value={showing}
-        onFocus={() => { setOpen(true); setActive(0); }} onClick={() => setOpen(true)}
+        onFocus={() => { setOpen(true); setActive(0); setMissed(''); }} onClick={() => setOpen(true)}
         onChange={(e) => { setText(e.target.value); setOpen(true); setActive(0); if (!e.target.value && !open) onChange('', null); }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, found.length - 1)); }
@@ -186,6 +204,7 @@ export function Picker({ options, value, onChange, placeholder = 'Type to search
           else if (e.key === 'Escape' && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
         }} />
       {value && !open ? <button type="button" className="picker-clear" aria-label="Clear" onClick={() => choose(null)}><X size={15} /></button> : <ChevronDown className="picker-arrow" size={16} aria-hidden />}
+      {missed && !open && <small className="text-red">“{missed}” is not in the list. Choose one, or leave this empty.</small>}
       {open && (
         <ul id={listId} role="listbox">
           {found.map((o, i) => <li key={o.id} role="option" aria-selected={o.id === value} aria-disabled={o.disabled || undefined} data-active={i === active} onMouseEnter={() => setActive(i)} onMouseDown={(e) => { e.preventDefault(); choose(o); }}><span>{o.label}</span>{o.hint && <small className={o.tone ? `text-${o.tone}` : ''}>{o.hint}</small>}</li>)}
@@ -213,8 +232,8 @@ export function Field({ field, value, onChange, error, form }) {
     control = <Picker id={id} options={field.options || []} value={value} placeholder={field.placeholder} custom={field.custom && { ...field.custom(form), onChange: (name) => onChange('', { custom: name }) }} invalid={Boolean(error)} onChange={(v, option) => onChange(v, option)} />;
   } else if (type === 'textarea') control = <textarea rows={3} {...common} onChange={(e) => onChange(e.target.value)} />;
   else if (type === 'number' || type === 'money') {
-    control = <div className={type === 'money' ? 'with-unit' : undefined}>{type === 'money' && <i aria-hidden>₹</i>}<input {...common} type="number" inputMode="decimal" step="any" min={field.min ?? 0} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => onChange(e.target.value)} /></div>;
-  } else control = <input {...common} type={type} maxLength={field.max || 500} autoComplete={field.autoComplete || 'off'} onChange={(e) => onChange(field.upper ? e.target.value.toUpperCase() : e.target.value)} />;
+    control = <div className={type === 'money' ? 'with-unit' : undefined}>{type === 'money' && <i aria-hidden>₹</i>}<input {...common} type="number" inputMode="decimal" step="any" min={field.min ?? 0} data-name={field.name} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => onChange(e.target.value)} /></div>;
+  } else control = <input {...common} type={type} data-name={field.name} maxLength={field.max || 500} autoComplete={field.autoComplete || 'off'} onChange={(e) => onChange(field.upper ? e.target.value.toUpperCase() : e.target.value)} />;
   return (
     <div className={`field${field.wide ? ' wide' : ''}${error ? ' field-bad' : ''}`}>
       <label htmlFor={id}>{label}{!field.required && field.optional !== false && type !== 'select' ? <small> optional</small> : null}</label>
@@ -247,13 +266,18 @@ export function FormDialog({ title, note, fields, initial = {}, onSave, onClose,
   const forget = () => { if (draftKey) try { localStorage.removeItem(draftKey); } catch { /* nothing to clear */ } };
   const list = (typeof fields === 'function' ? fields(form) : fields).filter(Boolean);
   const leave = async () => {
-    if (dirty && !busy && !(await confirm({ title: 'Leave without saving?', body: draftKey ? 'What you typed stays here for next time.' : 'What you typed will be lost.', action: 'Leave', cancel: 'Keep editing' }))) return;
+    if (busy) return; // wait for the answer, so a failed save is never missed
+    if (dirty && !(await confirm({ title: 'Leave without saving?', body: draftKey ? 'What you typed stays here for next time.' : 'What you typed will be lost.', action: 'Leave', cancel: 'Keep editing' }))) return;
     onClose();
   };
   const submit = async (event) => {
     event.preventDefault();
     const missing = Object.fromEntries(list.filter((x) => x.required && (form[x.name] === '' || form[x.name] === undefined || form[x.name] === null) && !x.custom?.(form)?.value).map((x) => [x.name, x.type === 'picker' ? 'Choose one from the list' : 'This is required']));
+    // The browser hands over a blank for something it cannot read, such as 1500/- or half a date. Never save that as nothing.
+    for (const input of event.currentTarget.querySelectorAll('input')) if (input.validity.badInput) missing[input.dataset.name] = input.type === 'date' ? 'Finish the date' : 'Write only the number, like 1500';
+    const missed = event.currentTarget.querySelector('[data-missed]');
     setErrors(missing);
+    if (missed) { setProblem(`“${missed.dataset.missed}” is not in the list. Choose one, or clear that field.`); missed.querySelector('input').focus(); return; }
     if (Object.keys(missing).length) { setProblem('Fill in the marked fields.'); return; }
     setBusy(true);
     setProblem('');
@@ -267,7 +291,7 @@ export function FormDialog({ title, note, fields, initial = {}, onSave, onClose,
     }
   };
   return (
-    <Dialog title={title} note={note} wide={wide} onClose={leave} foot={<><Notice>{problem}</Notice>{draft && <Button kind="quiet" onClick={() => { forget(); setForm({ ...initial }); setDirty(false); }}>Start again</Button>}<Button onClick={leave}>Cancel</Button><Button kind="primary" type="submit" form={formId} busy={busy}>{saveLabel}</Button></>}>
+    <Dialog title={title} note={note} wide={wide} onClose={leave} foot={<><Notice>{problem}</Notice>{draft && <Button kind="quiet" onClick={() => { forget(); setForm({ ...initial }); setDirty(false); }}>Start again</Button>}<Button disabled={busy} onClick={leave}>Cancel</Button><Button kind="primary" type="submit" form={formId} busy={busy}>{saveLabel}</Button></>}>
       <form id={formId} onSubmit={submit} noValidate className="form-grid">
         {draft && <Notice tone="blue">Picked up where you left off.</Notice>}
         {list.map((x) => (x.heading
@@ -289,13 +313,19 @@ export const presets = () => {
   const fy = m >= 4 ? y : y - 1;
   return { 'This month': [iso(y, m, 1), t], 'Last month': [iso(y, m - 1, 1), iso(y, m, 0)], 'Last 3 months': [iso(y, m - 2, 1), t], 'Last 12 months': [iso(y - 1, m, Number(t.slice(8)) + 1), t], 'This financial year': [iso(fy, 4, 1), t] };
 };
+/** While a year is typed the browser reports years 0002, 0020 and 0202. Only a real one is passed on. */
+function DateBox({ label, value, onChange, ...rest }) {
+  const [text, setText] = useState(value);
+  useEffect(() => { setText(value); }, [value]);
+  return <input type="date" aria-label={label} value={text} {...rest} onChange={(e) => { const v = e.target.value; setText(v); if (!v || (v >= '2000' && v < '2100')) onChange(v); }} />;
+}
 export function DateRange({ from, to, onChange }) {
   const options = presets();
   const current = Object.keys(options).find((k) => options[k][0] === from && options[k][1] === to) || '';
   return (
     <div className="range">
       <select aria-label="Period" value={current} onChange={(e) => e.target.value && onChange(...options[e.target.value])}><option value="">Chosen dates</option>{Object.keys(options).map((k) => <option key={k}>{k}</option>)}</select>
-      <input type="date" aria-label="From" value={from} max={to || undefined} onChange={(e) => onChange(e.target.value, to)} /><span>to</span><input type="date" aria-label="To" value={to} min={from || undefined} onChange={(e) => onChange(from, e.target.value)} />
+      <DateBox label="From" value={from} max={to || undefined} onChange={(v) => onChange(v, to)} /><span>to</span><DateBox label="To" value={to} min={from || undefined} onChange={(v) => onChange(from, v)} />
     </div>
   );
 }
@@ -303,10 +333,11 @@ export function DateRange({ from, to, onChange }) {
 // ---------------------------------------------------------------- photos and papers
 export function Files({ type, id, canAdd, label = 'Photos and papers' }) {
   const [files, setFiles] = useState(null);
+  const [trouble, setTrouble] = useState('');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState(null);
   const { attempt, confirm } = useFeedback();
-  const load = useCallback(() => api.get(`/files/${type}/${id}`).then(setFiles).catch(() => setFiles([])), [type, id]);
+  const load = useCallback(() => api.get(`/files/${type}/${id}`).then((list) => { setFiles(list); setTrouble(''); }).catch((error) => setTrouble(error.message)), [type, id]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => () => { if (view) URL.revokeObjectURL(view.url); }, [view]);
   const add = async (event) => {
@@ -330,6 +361,7 @@ export function Files({ type, id, canAdd, label = 'Photos and papers' }) {
   return (
     <div className="files">
       <div className="files-head"><strong>{label}</strong>{canAdd && <label className="btn btn-plain"><Paperclip size={16} aria-hidden />{busy ? 'Adding…' : 'Add photo or PDF'}<input type="file" hidden multiple accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy} onChange={add} /></label>}</div>
+      {trouble && <Notice>{trouble}</Notice>}
       {files?.length === 0 && <p className="quiet">None yet.</p>}
       <ul>{files?.map((file) => <li key={file.id}><button type="button" onClick={() => open(file)}><FileText size={16} aria-hidden /><span>{file.label || file.file_name}</span></button></li>)}</ul>
       {view && <Dialog title={view.label || view.file_name} wide onClose={() => setView(null)} foot={<>{canAdd && <Button kind="quiet" onClick={remove}>Remove</Button>}<Button onClick={() => saveFile(view.blob, view.file_name)}>Save file</Button></>}>{view.mime_type === 'application/pdf' ? <iframe className="viewer" title={view.file_name} src={view.url} /> : <img className="viewer" src={view.url} alt={view.label || view.file_name} />}</Dialog>}

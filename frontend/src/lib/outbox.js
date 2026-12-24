@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './api.js';
+import { api, tokenUser } from './api.js';
 import { sharePending } from './phone.js';
 
 // Driver updates go here first and leave in order, so a trip can be finished with no signal at all.
@@ -24,28 +24,39 @@ async function store(mode, work) {
   });
 }
 const waiting = async (user) => (await store('readonly', (s) => s.getAll())).filter((job) => job.user === user);
-const send = (job) => (job.file ? api.upload(job.path, new File([job.file], job.fileName, { type: job.file.type }), job.body) : api.post(job.path, { ...job.body, at: job.at }));
+async function send(job) {
+  if (!job.file) return api.post(job.path, { ...job.body, at: job.at });
+  // A phone that cleaned up its storage can lose the picture. Say so, or it would block everything behind it.
+  const data = await job.file.arrayBuffer().catch(() => { throw Object.assign(new Error('The photo could not be read from the phone. Take it again.'), { status: 400 }); });
+  return api.upload(job.path, new File([data], job.fileName, { type: job.file.type, lastModified: Date.parse(job.at) }), job.body);
+}
 // No answer, a sleeping server or an ended session: keep it. Anything else is the office saying no.
-const keep = (error) => !error.status || error.status >= 500 || [401, 408, 429].includes(error.status);
+const keep = (error) => error.offline || !error.status || error.status >= 500 || [401, 408, 429].includes(error.status);
+
+// Two sends side by side could deliver the same photo twice. Browsers share a lock between tabs only on https, so this one covers the rest.
+let line = Promise.resolve();
+const inLine = (work) => { line = line.then(work, work); return line; };
 
 export function useOutbox(user, { onSent, onRefused }) {
   const [jobs, setJobs] = useState([]);
-  const refresh = useCallback(async () => { const list = await waiting(user).catch(() => []); setJobs(list); sharePending(list.length); return list; }, [user]);
+  const refresh = useCallback(async () => { const list = await waiting(user).catch(() => null); if (list) { setJobs(list); sharePending(list.length); } return list; }, [user]);
   const flush = useCallback(async () => {
     const run = async () => {
       let sent = 0;
       for (const job of await waiting(user).catch(() => [])) {
+        const signedIn = tokenUser();
+        if (signedIn && signedIn !== user) break; // someone else signed in on this phone: these wait for their owner
         try { await send(job); sent += 1; } catch (error) {
           if (keep(error)) break;
-          onRefused(error.message);
+          onRefused(error.message, job);
         }
         await store('readwrite', (s) => s.delete(job.id));
       }
       if (sent) await onSent();
-      return (await refresh()).length;
+      return (await refresh())?.length ?? null;
     };
     // Two open tabs must not send the same update side by side.
-    return navigator.locks ? navigator.locks.request('tms_outbox', run) : run();
+    return inLine(() => (navigator.locks ? navigator.locks.request('tms_outbox', run) : run()));
   }, [user, refresh, onSent, onRefused]);
   /** Returns true when it reached the office now, false when it is waiting for signal. */
   const add = useCallback(async (path, body = {}, file = null) => {

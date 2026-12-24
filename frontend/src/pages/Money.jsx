@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../lib/api.js';
-import { amountInWords, date, fullDate, money, moneyExact, moneyShort, number, route, today, tons } from '../lib/format.js';
+import { amountInWords, date, fullDate, money, moneyExact, moneyShort, number, route, today, tons, toPaisa } from '../lib/format.js';
 import { go, useCan, useLoad, useRoute } from '../lib/hooks.js';
 import { printPage } from '../lib/phone.js';
 import { bankOptions, nameOptions, useMasters } from '../lib/masters.js';
@@ -11,32 +11,26 @@ const gstModes = [['rcm', 'Party pays the GST (reverse charge)'], ['forward', 'Y
 // ================================================================ invoices
 function NewInvoice() {
   const { params } = useRoute();
-  const load = useLoad('/invoices/unbilled');
+  const [party, setParty] = useState(params.get('party') || '');
+  const parties = useLoad('/invoices/unbilled/parties');
+  const list = useLoad(party ? `/invoices/unbilled?factoryId=${party}` : null);
+  const load = party ? list : parties;
   const settings = useLoad('/settings');
   const { attempt } = useFeedback();
-  const [party, setParty] = useState(params.get('party') || '');
   const [off, setOff] = useState(new Set());
   const [form, setForm] = useState({ invoice_date: today() });
   const [until, setUntil] = useState('');
   const [busy, setBusy] = useState(false);
-  const groups = useMemo(() => {
-    const map = new Map();
-    for (const leg of load.data || []) {
-      if (!map.has(leg.factory_id)) map.set(leg.factory_id, { id: leg.factory_id, name: leg.party_name, legs: [], amount: 0 });
-      const g = map.get(leg.factory_id);
-      g.legs.push(leg);
-      g.amount += Number(leg.amount);
-    }
-    return [...map.values()].sort((a, b) => b.amount - a.amount);
-  }, [load.data]);
-  const group = groups.find((g) => g.id === party);
+  const groups = parties.data || [];
+  const group = party && groups.find((g) => g.id === party);
   const key = (l) => `${l.trip_id}:${l.leg}`;
-  const legs = (group?.legs || []).filter((l) => !until || l.trip_date <= until);
+  const legs = ((group && list.data) || []).filter((l) => !until || l.trip_date <= until);
   const chosen = legs.filter((l) => !off.has(key(l)));
-  const taxable = chosen.reduce((s, l) => s + Number(l.amount), 0);
+  const tooMany = chosen.length > 500;
+  const taxable = toPaisa(chosen.reduce((s, l) => s + Number(l.amount), 0));
   const mode = form.gst_mode || settings.data?.gst_mode || 'rcm';
   const rate = form.gst_rate ?? settings.data?.gst_rate ?? 5;
-  const gst = mode === 'forward' ? taxable * Number(rate) / 100 : 0;
+  const gst = mode === 'forward' ? toPaisa(taxable * Number(rate) / 100) : 0;
   const save = async () => {
     setBusy(true);
     const saved = await attempt(() => api.post('/invoices', { ...form, factory_id: party, gst_mode: mode, gst_rate: rate, legs: chosen.map((l) => ({ trip_id: l.trip_id, leg: l.leg })) }), (i) => `Invoice ${i.invoice_no} made`);
@@ -46,7 +40,7 @@ function NewInvoice() {
   return (
     <Page back={['invoices', '#/invoices']} title="New invoice" note={group ? undefined : 'Choose a party. Only trips that have left the mine, have a rate and are not billed yet are listed.'}>
       <Loaded load={load}>{() => (!group ? (
-        <Panel flush><Table rows={groups} onRow={(g) => { setParty(g.id); setOff(new Set()); }} empty="Every trip with a rate is already billed." columns={[{ key: 'n', label: 'Party', render: (g) => <strong>{g.name}</strong> }, { key: 'c', label: 'Loads', num: true, render: (g) => g.legs.length }, { key: 'o', label: 'Oldest', render: (g) => date(g.legs[0].trip_date) }, { key: 'a', label: 'Not billed', num: true, render: (g) => money(g.amount) }]} /></Panel>
+        <Panel flush><Table rows={groups} onRow={(g) => { setParty(g.id); setOff(new Set()); }} empty="Every trip with a rate is already billed." columns={[{ key: 'n', label: 'Party', render: (g) => <strong>{g.name}</strong> }, { key: 'c', label: 'Loads', num: true, render: (g) => g.loads }, { key: 'o', label: 'Oldest', render: (g) => date(g.oldest) }, { key: 'a', label: 'Not billed', num: true, render: (g) => money(g.amount) }]} /></Panel>
       ) : (
         <div className="cols cols-main">
           <Panel flush title={group.name} note={`${chosen.length} of ${legs.length} loads chosen`} actions={<><label className="actions"><span className="quiet">Trips up to</span><input type="date" style={{ width: 'auto' }} value={until} onChange={(e) => setUntil(e.target.value)} /></label><Button onClick={() => setOff(chosen.length ? new Set(legs.map(key)) : new Set())}>{chosen.length ? 'Choose none' : 'Choose all'}</Button><Button onClick={() => setParty('')}>Other party</Button></>}>
@@ -60,7 +54,8 @@ function NewInvoice() {
               <label className="field"><span>Days to pay</span><input type="number" min="0" placeholder="Party’s usual days" value={form.credit_days ?? ''} onChange={(e) => setForm({ ...form, credit_days: e.target.value })} /></label>
               <label className="field"><span>Note on the invoice</span><input value={form.notes || ''} maxLength={1000} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
               <Facts items={[['Freight', moneyExact(taxable)], ['GST charged', moneyExact(gst)], ['Total', moneyExact(taxable + gst)]]} />
-              <Button kind="primary" busy={busy} disabled={!chosen.length} onClick={save}>Make invoice</Button>
+              {tooMany && <Notice tone="amber">One invoice holds up to 500 loads, and {chosen.length} are chosen. Use “Trips up to” to bill them in parts.</Notice>}
+              <Button kind="primary" busy={busy} disabled={!chosen.length || tooMany} onClick={save}>Make invoice</Button>
             </div>
           </Panel>
         </div>
@@ -171,13 +166,15 @@ export function Payments({ parts }) {
   const [tab, setTab] = useState('parties');
   const [open, setOpen] = useState('');
   const [search, setSearch] = useState('');
+  const [changes, setChanges] = useState(0);
+  const reload = () => { setChanges((n) => n + 1); load.reload(); };
   if (parts[0]) return <Statement key={parts[0]} id={parts[0]} />;
   return (
     <Page title="Payments" actions={can('billing.write') && <><Button onClick={() => setOpen('shortage')}>Load shortage sheet</Button><Button kind="primary" onClick={() => setOpen('new')}>Record payment</Button></>}>
       <Tabs value={tab} onChange={setTab} items={[['parties', 'Party accounts'], ['received', 'Payments received']]} />
-      {tab === 'parties' ? <PartyAccounts key={load.data?.length} /> : <><div className="toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Party, reference or invoice" /></div><Loaded load={load}>{(rows) => <Panel flush><Table rows={rows.filter((p) => matches(search, p.factory_name, p.reference_no, p.invoice_nos, p.narration))} empty="No payments yet." columns={[{ key: 'd', label: 'Date', render: (p) => date(p.payment_date) }, { key: 'n', label: 'Party', main: true, render: (p) => <>{p.factory_name} <Tag tone={p.payment_type === 'receipt' ? 'green' : 'amber'}>{typeLabels[p.payment_type]}</Tag><small>{p.narration}</small></> }, { key: 'r', label: 'Reference', render: (p) => <>{p.reference_no || '–'}<small>{p.bank_account_name}</small></> }, { key: 'i', label: 'Paid off', render: (p) => <>{p.invoice_nos || '–'}{Number(p.on_account) > 0 && <small>{money(p.on_account)} not used yet</small>}</> }, { key: 'a', label: 'Amount', num: true, render: (p) => money(p.amount) }, can('billing.write') && { key: 'x', label: '', action: true, render: (p) => <Button kind="quiet" onClick={async () => { if (await confirm({ title: `Delete this payment from ${p.factory_name}?`, body: 'TDS and shortage recorded with it go too, and its bank entry.', action: 'Delete payment' }) && await attempt(() => api.del(`/payments/${p.id}`))) load.reload(); }}>Delete</Button> }]} /></Panel>}</Loaded></>}
-      {open === 'new' && <PaymentForm onClose={() => setOpen('')} onSaved={() => { setOpen(''); load.reload(); }} />}
-      {open === 'shortage' && <ImportDialog title="Load a shortage sheet" note="From the party’s weighbridge. Each LR’s received weight is saved, and any shortage is deducted at that trip’s rate." base="/payments/reconciliation/import" template={['/payments/reconciliation/template', 'shortage-template.xlsx']} onClose={() => setOpen('')} onDone={() => { setOpen(''); load.reload(); }} />}
+      {tab === 'parties' ? <PartyAccounts key={changes} /> : <><div className="toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Party, reference or invoice" /></div><Loaded load={load}>{(rows) => <Panel flush><Table rows={rows.filter((p) => matches(search, p.factory_name, p.reference_no, p.invoice_nos, p.narration))} empty="No payments yet." columns={[{ key: 'd', label: 'Date', render: (p) => date(p.payment_date) }, { key: 'n', label: 'Party', main: true, render: (p) => <>{p.factory_name} <Tag tone={p.payment_type === 'receipt' ? 'green' : 'amber'}>{typeLabels[p.payment_type]}</Tag><small>{p.narration}</small></> }, { key: 'r', label: 'Reference', render: (p) => <>{p.reference_no || '–'}<small>{p.bank_account_name}</small></> }, { key: 'i', label: 'Paid off', render: (p) => <>{p.invoice_nos || '–'}{Number(p.on_account) > 0 && <small>{money(p.on_account)} not used yet</small>}</> }, { key: 'a', label: 'Amount', num: true, render: (p) => money(p.amount) }, can('billing.write') && { key: 'x', label: '', action: true, render: (p) => <Button kind="quiet" onClick={async () => { if (await confirm({ title: `Delete this payment from ${p.factory_name}?`, body: 'TDS and shortage recorded with it go too, and its bank entry.', action: 'Delete payment' }) && await attempt(() => api.del(`/payments/${p.id}`))) reload(); }}>Delete</Button> }]} /></Panel>}</Loaded></>}
+      {open === 'new' && <PaymentForm onClose={() => setOpen('')} onSaved={() => { setOpen(''); reload(); }} />}
+      {open === 'shortage' && <ImportDialog title="Load a shortage sheet" note="From the party’s weighbridge. Each LR’s received weight is saved, and any shortage is deducted at that trip’s rate." base="/payments/reconciliation/import" template={['/payments/reconciliation/template', 'shortage-template.xlsx']} onClose={() => setOpen('')} onDone={() => { setOpen(''); reload(); }} />}
     </Page>
   );
 }

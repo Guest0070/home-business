@@ -31,9 +31,9 @@ export function useLoad(path, { every = 0 } = {}) {
     setState((s) => ({ ...s, loading: true }));
     try {
       const data = await api.get(path);
-      if (mine === latest.current) setState({ data, error: null, loading: false });
+      if (mine === latest.current) setState({ data, error: null, loading: false, path });
     } catch (error) {
-      if (mine === latest.current) setState((s) => ({ ...s, error, loading: false }));
+      if (mine === latest.current) setState((s) => ({ ...s, data: s.path === path ? s.data : null, error, loading: false })); // old figures must not stand under new dates
     }
   }, [path]);
   useEffect(() => { load(); return () => { latest.current += 1; }; }, [load]);

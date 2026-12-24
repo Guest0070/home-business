@@ -49,8 +49,8 @@ export async function cashStatement(driverId) {
         SELECT a.id, a.entry_date AS date, a.kind, a.amount, t.lr_number, a.reference_no, a.notes, a.created_at FROM driver_advances a LEFT JOIN trips t ON t.id = a.trip_id WHERE a.driver_id = $1
         UNION ALL
         SELECT t.id, t.trip_date, 'spent', e.driver_allowance + e.other_expenses + CASE WHEN e.diesel_by_driver THEN e.diesel_cost ELSE 0 END + CASE WHEN e.toll_by_driver THEN e.toll ELSE 0 END,
-          t.lr_number, NULL, NULL, t.created_at FROM trips t JOIN expenses e ON e.trip_id = t.id JOIN vehicles v ON v.id = t.vehicle_id
-          WHERE t.driver_id = $1 AND t.status <> 'cancelled' AND v.ownership = 'own' AND EXISTS (SELECT 1 FROM driver_advances da WHERE da.trip_id = t.id)
+          t.lr_number, NULL, NULL, t.created_at FROM trips t JOIN expenses e ON e.trip_id = t.id
+          WHERE t.driver_id = $1 AND t.status <> 'cancelled' AND t.hired_owner IS NULL AND EXISTS (SELECT 1 FROM driver_advances da WHERE da.trip_id = t.id AND da.driver_id = $1)
         UNION ALL
         SELECT id, paid_on, 'challan', paid_amount, NULL, challan_no, offence, created_at FROM traffic_challans WHERE driver_id = $1 AND status = 'paid' AND recover_from_driver
       ) x WHERE amount > 0 ORDER BY date DESC, created_at DESC LIMIT 200`, [driverId])
