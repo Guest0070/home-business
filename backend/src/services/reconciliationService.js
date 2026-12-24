@@ -200,6 +200,8 @@ export async function importReconciliationWorkbook(buffer, userId) {
   const summary = await previewReconciliationWorkbook(buffer);
   await withTransaction(async (client) => {
     const parties = new Set();
+    // Parties first, always in the same order, so this never meets an invoice or payment half way.
+    await client.query('SELECT id FROM factories WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE', [[...new Set(summary.rows.filter((r) => !r.errors.length).map((r) => r.trip.factory_id))]]);
     for (const row of summary.rows) {
       if (row.errors.length) continue;
       await client.query("UPDATE trips SET received_tons = $1, updated_at = NOW() WHERE id = $2 AND status IN ('in_transit', 'delivered')", [row.factory_weight_tons, row.trip.id]);

@@ -31,4 +31,5 @@
     <string name="pending_help">एक बार ऐप खोलें, ऑफिस को चली जाएगी।</string>
     <string name="photo_lost">फोटो नहीं पहुँची, क्योंकि फोन ने ऐप बंद कर दिया था। कृपया फिर से फोटो लें।</string>
     <string name="saved_inside">%1$s खुल गई। ऐप हटाने पर यह कॉपी मिट जाएगी, रखनी हो तो शेयर कर लें।</string>
+    <string name="stopped_help">स्क्रीन दो बार बंद हो गई, अक्सर फोन की मेमोरी कम होने से। बाकी ऐप बंद करके दोबारा कोशिश करें।</string>
 </resources>

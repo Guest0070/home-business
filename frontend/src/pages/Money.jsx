@@ -13,8 +13,10 @@ function NewInvoice() {
   const { params } = useRoute();
   const [party, setParty] = useState(params.get('party') || '');
   const parties = useLoad('/invoices/unbilled/parties');
-  const list = useLoad(party ? `/invoices/unbilled?factoryId=${party}` : null);
-  const load = party ? list : parties;
+  const wanted = party ? `/invoices/unbilled?factoryId=${party}` : null;
+  const list = useLoad(wanted);
+  // Never show the loads of the party chosen before.
+  const load = !party || !parties.data ? parties : list.path === wanted || list.error ? list : { ...list, data: null };
   const settings = useLoad('/settings');
   const { attempt } = useFeedback();
   const [off, setOff] = useState(new Set());

@@ -31,11 +31,19 @@ async function send(job) {
   return api.upload(job.path, new File([data], job.fileName, { type: job.file.type, lastModified: Date.parse(job.at) }), job.body);
 }
 // No answer, a sleeping server or an ended session: keep it. Anything else is the office saying no.
-const keep = (error) => error.offline || !error.status || error.status >= 500 || [401, 408, 429].includes(error.status);
+// A file that is too big will never get through, whoever says so.
+const keep = (error) => (error.offline && error.status !== 413) || !error.status || error.status >= 500 || [401, 408, 429].includes(error.status);
 
 // Two sends side by side could deliver the same photo twice. Browsers share a lock between tabs only on https, so this one covers the rest.
-let line = Promise.resolve();
-const inLine = (work) => { line = line.then(work, work); return line; };
+// A send that has not begun yet takes everything that is waiting, so one in the queue is enough.
+let line = Promise.resolve(); let next = null;
+const inLine = (work) => {
+  if (next) return next;
+  const begin = () => { next = null; return work(); };
+  next = line.then(begin, begin);
+  line = next;
+  return next;
+};
 
 export function useOutbox(user, { onSent, onRefused }) {
   const [jobs, setJobs] = useState([]);

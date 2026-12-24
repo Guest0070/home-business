@@ -143,8 +143,9 @@ async function enrichRows(rows) {
     }
 
     const finalStatus = row.status || existing?.status || 'available';
-    const finalVacationFrom = finalStatus === 'vacation' ? (row.vacation_from || existing?.vacation_from || null) : null;
-    const finalVacationTo = finalStatus === 'vacation' ? (row.vacation_to || existing?.vacation_to || null) : null;
+    const booked = finalStatus !== 'inactive' && existing?.vacation_from > today(); // leave that has not begun stays booked
+    const finalVacationFrom = finalStatus === 'vacation' ? (row.vacation_from || existing?.vacation_from || null) : booked ? existing.vacation_from : null;
+    const finalVacationTo = finalStatus === 'vacation' ? (row.vacation_to || existing?.vacation_to || null) : booked ? existing.vacation_to : null;
     if (finalStatus === 'vacation' && (!finalVacationFrom || !finalVacationTo)) {
       row.errors.push('vacation status requires vacation dates');
     }

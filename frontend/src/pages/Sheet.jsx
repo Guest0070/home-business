@@ -23,7 +23,7 @@ const tone = (value, column) => {
 /** People write 1,200 and 24/12/2026. The server wants 1200 and 2026-12-24. */
 const asTyped = (column, value) => {
   if (typeof value !== 'string') return value;
-  if (['number', 'money'].includes(column.type)) return value.replace(/[₹,\s]/g, '');
+  if (['number', 'money'].includes(column.type)) return value.replace(/[₹,\s]/g, '').replace(/[०-९]/g, (d) => '०१२३४५६७८९'.indexOf(d));
   const d = column.type === 'date' && value.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
   return d ? `${d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}` : value;
 };
@@ -128,7 +128,8 @@ export default function Sheet() {
     for (const w of work) { if (!(await save(w.row, w.column, w.value))) break; done += 1; }
     toast(done === work.length ? `${done} cells pasted` : `Stopped after ${done} of ${work.length} cells. Fix that cell and paste the rest.`, done === work.length ? 'green' : 'red');
   };
-  const undoLast = async () => { const last = undo.current.shift(); if (!last) { toast('Nothing to undo', 'amber'); return; } const now = rows.find((r) => r.id === last.row.id) || last.row; if (String(now[last.column.key] ?? '') !== String(last.made ?? '')) { toast(`${last.column.label} was changed again since, so it was left alone`, 'amber'); return; } if (await save(now, last.column, last.old, false)) toast(`${last.column.label} put back`); else undo.current.unshift(last); };
+  const undoing = useRef(Promise.resolve());
+  const undoLast = () => { undoing.current = undoing.current.then(async () => { await line.current; const last = undo.current.shift(); if (!last) { toast('Nothing to undo', 'amber'); return; } const now = latest.current.find((r) => r.id === last.row.id) || last.row; if (String(now[last.column.key] ?? '') !== String(last.made ?? '')) { toast(`${last.column.label} was changed again since, so it was left alone`, 'amber'); return; } if (await save(now, last.column, last.old, false)) toast(`${last.column.label} put back`); else undo.current.unshift(last); }).catch(() => {}); };
   return (
     <Page title="Spreadsheet" note="Click a cell and type. Enter moves down, Tab moves right, Ctrl+Z undoes, and you can paste from Excel. Grey cells are changed on their own screen. Right-click a row to see its past edits.">
       <Loaded load={tables}>{({ tables: list }) => <div className="stack">

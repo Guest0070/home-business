@@ -745,6 +745,7 @@ async function updateStandardRowFromSheet(client, config, rowId, changes, userId
 }
 
 async function updateExpenseRowFromSheet(client, config, rowId, changes, userId) {
+  await client.query('SELECT id FROM trips WHERE id = $1 FOR UPDATE', [rowId]);
   const defaults = {
     diesel_litres: 0,
     diesel_cost: 0,

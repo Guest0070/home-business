@@ -39,7 +39,7 @@ async function byIdOrName(client, table, id, name, label) {
 
 async function resolveVehicle(client, input) {
   const id = given(input.vehicle_id) ? input.vehicle_id
-    : (await client.query("SELECT id FROM vehicles WHERE UPPER(REGEXP_REPLACE(vehicle_no, '[[:space:]-]', '', 'g')) = $1", [String(input.vehicle_no || '').toUpperCase().replace(/[\s-]/g, '')])).rows[0]?.id;
+    : (await client.query("SELECT id FROM vehicles WHERE UPPER(REGEXP_REPLACE(vehicle_no, '[[:space:]-]', '', 'g')) = $1 ORDER BY UPPER(vehicle_no) = UPPER($2) DESC LIMIT 1", [String(input.vehicle_no || '').toUpperCase().replace(/[\s-]/g, ''), String(input.vehicle_no || '').trim()])).rows[0]?.id;
   const row = id && (await client.query('SELECT * FROM vehicle_overview WHERE id = $1', [id])).rows[0];
   if (!row) throw new ApiError(400, given(input.vehicle_no) ? `Truck ${input.vehicle_no} was not found` : 'Choose a truck');
   return row;
@@ -136,9 +136,10 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
     if (order.status === 'cancelled' && order.id !== old?.delivery_order_id) throw new ApiError(400, `D.O. ${order.do_number} is cancelled`);
   }
   // A D.O. sets the mine and party when it is chosen. Changing the D.O. later must not move the freight of trips already made on it.
-  const chosen = order && order.id !== old?.delivery_order_id ? order : null;
-  const mine = await byIdOrName(client, 'mines', chosen?.mine_id || (given(input.mine_name) ? null : pick('mine_id')), input.mine_name, 'Mine');
-  const party = await byIdOrName(client, 'factories', chosen?.factory_id || (given(input.factory_name) ? null : pick('factory_id')), input.factory_name, 'Party');
+  const same = order && order.id === old?.delivery_order_id;
+  const fromOrder = (key) => order?.[key] && ((same && old[key]) || order[key]);
+  const mine = await byIdOrName(client, 'mines', fromOrder('mine_id') || (given(input.mine_name) ? null : pick('mine_id')), input.mine_name, 'Mine');
+  const party = await byIdOrName(client, 'factories', fromOrder('factory_id') || (given(input.factory_name) ? null : pick('factory_id')), input.factory_name, 'Party');
   const route = mine && party ? (await client.query('SELECT * FROM routes WHERE mine_id = $1 AND factory_id = $2', [mine.id, party.id])).rows[0] : null;
   const sameRoute = old && old.mine_id === (mine?.id ?? null) && old.factory_id === (party?.id ?? null);
 

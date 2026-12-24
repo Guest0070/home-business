@@ -31,4 +31,5 @@
     <string name="pending_help">Open the app once to send them to the office.</string>
     <string name="photo_lost">The picture did not arrive because the phone closed the app. Please take it again.</string>
     <string name="saved_inside">Opened %1$s. This copy is deleted if the app is removed, so share it to keep it.</string>
+    <string name="stopped_help">The screen stopped twice, usually because the phone is low on memory. Close other apps, then try again.</string>
 </resources>

@@ -570,6 +570,7 @@ async function updateExpenseByTrip(client, rowId, field, value) {
     other_expenses: 0
   };
   defaults[field] = value;
+  await client.query('SELECT id FROM trips WHERE id = $1 FOR UPDATE', [rowId]);
   await client.query(
     `INSERT INTO expenses (trip_id, diesel_litres, diesel_cost, driver_allowance, toll, other_expenses)
      VALUES ($1,$2,$3,$4,$5,$6)

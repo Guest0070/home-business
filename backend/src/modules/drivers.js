@@ -127,6 +127,8 @@ router.patch('/:id/status', allow('drivers.write'), validate(idParam), validate(
   if (status === 'vacation' && (!from || !to || to < from)) throw new ApiError(400, 'Enter the first and last day of leave');
   // Leave that starts later is only noted now, and leave already over only goes into his history. Neither changes what he is doing today.
   if (status === 'vacation' && (from > today() || to < today())) {
+    const now = (await client.query('SELECT status FROM drivers WHERE id = $1', [req.params.id])).rows[0]?.status;
+    if (now === 'vacation' && from > today()) throw new ApiError(409, 'He is on leave now. Mark him back at work first, then book the next leave.');
     const row = await updateRow(client, 'drivers', req.params.id, { updated_at: new Date(), ...(from > today() && { vacation_from: from, vacation_to: to }) }, 'Driver');
     if (to < today()) await recordDriverStatus(client, { driverId: row.id, status, startDate: from, endDate: to, notes });
     return redact(req.user, row);
@@ -158,8 +160,9 @@ export async function endFinishedLeave() {
     const back = await client.query("UPDATE drivers SET status = 'available', vacation_from = NULL, vacation_to = NULL, updated_at = NOW() WHERE status = 'vacation' AND vacation_to < CURRENT_DATE RETURNING id");
     for (const { id } of back.rows) await recordDriverStatus(client, { driverId: id, status: 'available', notes: 'Back from leave' });
     await client.query("UPDATE drivers SET vacation_from = NULL, vacation_to = NULL WHERE vacation_to < CURRENT_DATE AND status <> 'vacation'");
-    const away = await client.query("UPDATE drivers SET status = 'vacation', updated_at = NOW() WHERE status = 'available' AND CURRENT_DATE BETWEEN vacation_from AND vacation_to RETURNING id, vacation_from, vacation_to");
-    for (const d of away.rows) await recordDriverStatus(client, { driverId: d.id, status: 'vacation', startDate: d.vacation_from, endDate: d.vacation_to });
+    const away = await client.query(`UPDATE drivers SET status = 'vacation', updated_at = NOW() WHERE status = 'available' AND CURRENT_DATE BETWEEN vacation_from AND vacation_to RETURNING id, vacation_to,
+      LEAST(CURRENT_DATE, GREATEST(vacation_from, (SELECT MAX(COALESCE(end_date, CURRENT_DATE - 1)) + 1 FROM driver_status_history h WHERE h.driver_id = drivers.id AND h.status = 'on_duty'))) AS begins`); // a trip can run into the leave
+    for (const d of away.rows) await recordDriverStatus(client, { driverId: d.id, status: 'vacation', startDate: d.begins, endDate: d.vacation_to });
   });
 }
 export default router;

@@ -46,7 +46,7 @@ async function request(path, { method = 'GET', body, form } = {}) {
   // Our server always explains itself. Anything else comes from a tunnel, proxy or Wi-Fi login page in between.
   const ours = typeof data?.message === 'string';
   if (!ours && response.status >= 500) lost(); else unanswered.delete(same);
-  const error = new Error(data?.message || (response.status >= 500 ? 'The office computer is not answering. It may be switched off.' : `The server refused the request (${response.status})`));
+  const error = new Error(data?.message || (response.status === 413 ? 'This file is too big to send. Take the photo again a little smaller.' : response.status >= 500 ? 'The office computer is not answering. It may be switched off.' : `The server refused the request (${response.status})`));
   error.status = response.status;
   error.offline = !ours;
   error.fields = data?.details?.fields || {};

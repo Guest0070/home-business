@@ -112,8 +112,16 @@ ensure_database() {
 }
 
 write_env_file() {
-  say "Writing backend/.env"
-  sed "s#^DATABASE_URL=.*#DATABASE_URL=postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}#; s#^PORT=.*#PORT=${APP_PORT}#; s#^NODE_ENV=.*#NODE_ENV=production#; s#^SERVE_FRONTEND=.*#SERVE_FRONTEND=true#" "$BACKEND/.env.example" > "$BACKEND/.env"
+  local url="postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/${DB_NAME}"
+  if [ -f "$BACKEND/.env" ]; then
+    # It holds other settings by now. Only the example database address is replaced.
+    say "Pointing backend/.env at the new database. The old file is kept as backend/.env.before"
+    cp -p "$BACKEND/.env" "$BACKEND/.env.before"
+    sed -i "s#^DATABASE_URL=.*#DATABASE_URL=${url}#" "$BACKEND/.env"
+  else
+    say "Writing backend/.env"
+    sed "s#^DATABASE_URL=.*#DATABASE_URL=${url}#; s#^PORT=.*#PORT=${APP_PORT}#; s#^NODE_ENV=.*#NODE_ENV=production#; s#^SERVE_FRONTEND=.*#SERVE_FRONTEND=true#" "$BACKEND/.env.example" > "$BACKEND/.env"
+  fi
   chmod 600 "$BACKEND/.env"
 }
 
@@ -132,9 +140,12 @@ main() {
   fi
 
   start_postgres
-  # A .env that is still the untouched example does not point at any database yet.
-  if [ -f "$BACKEND/.env" ] && ! grep -qxF "$(grep '^DATABASE_URL=' "$BACKEND/.env.example")" "$BACKEND/.env"; then
+  local current=""
+  [ -f "$BACKEND/.env" ] && current="$(grep '^DATABASE_URL=' "$BACKEND/.env" | head -1 | cut -d= -f2-)"
+  if [ -n "$current" ] && psql "$current" -tAc 'SELECT 1' >/dev/null 2>&1; then
     say "Keeping the database and settings already in backend/.env"
+  elif [ -n "$current" ] && [ "DATABASE_URL=$current" != "$(grep '^DATABASE_URL=' "$BACKEND/.env.example")" ]; then
+    fail "The database in backend/.env does not answer. Start it, or correct DATABASE_URL, then run this again. Nothing was changed."
   else
     if [ -z "$DB_PASSWORD" ]; then
       DB_PASSWORD="$(node -e "console.log(require('crypto').randomBytes(18).toString('hex'))")"

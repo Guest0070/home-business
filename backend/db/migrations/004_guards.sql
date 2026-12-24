@@ -97,3 +97,11 @@ BEGIN
 END $$;
 CREATE TRIGGER vehicles_owner_named AFTER UPDATE ON vehicles FOR EACH ROW
   WHEN (NULLIF(TRIM(OLD.owner_name), '') IS NULL AND NULLIF(TRIM(NEW.owner_name), '') IS NOT NULL) EXECUTE FUNCTION owner_named();
+-- A truck entered as our own by mistake, then corrected: once a trip has a hire amount, somebody is owed it.
+CREATE FUNCTION hire_needs_owner() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE trips t SET hired_owner = COALESCE(NULLIF(TRIM(v.owner_name), ''), v.vehicle_no)
+  FROM vehicles v WHERE t.id = NEW.trip_id AND t.hired_owner IS NULL AND v.id = t.vehicle_id AND v.ownership = 'market';
+  RETURN NULL;
+END $$;
+CREATE TRIGGER expenses_hire_owner AFTER INSERT OR UPDATE ON expenses FOR EACH ROW WHEN (NEW.hire_charges > 0) EXECUTE FUNCTION hire_needs_owner();

@@ -11,7 +11,8 @@ const { pool, query, withTransaction } = await import('../src/config/db.js');
 const { migrate } = await import('../src/config/migrate.js');
 const { default: app } = await import('../src/app.js');
 const { createInvoice, cancelInvoice, recordReceipt } = await import('../src/services/billingService.js');
-const { saveTrip } = await import('../src/services/tripService.js');
+const { moveTrip, saveExpenses, saveTrip } = await import('../src/services/tripService.js');
+const { endFinishedLeave } = await import('../src/modules/drivers.js');
 const { resetAttempts } = await import('../src/services/authService.js');
 
 let server; let base; let as; let owner; let ownerId; const users = {}; let seq = 0;
@@ -221,7 +222,7 @@ test('guesses sent together, or written differently, count as the same guesses',
   const tries = await Promise.all(Array.from({ length: 20 }, (_, i) => as().post('/auth/login', { login: ways[i % ways.length], password: `wrong-${i}` })));
   assert.equal(tries.filter((r) => r.status === 401).length, 8);
   resetAttempts();
-  for (let i = 0; i < 70; i += 1) if (i % 10 === 0) ok(await as().post('/auth/login', { login: 'o@example.com', password: 'coal-trucks-42' }));
+  for (let i = 0; i < 62; i += 1) ok(await as().post('/auth/login', { login: 'o@example.com', password: 'coal-trucks-42' }));
 });
 
 test('losing the database in the middle of a save does not end the server', async (t) => {
@@ -259,8 +260,11 @@ test('leave booked for later waits for its day, and old leave is counted once', 
 test('one truck cannot be started on two trips at the same moment', async () => {
   const v = await truck(); const trips = [];
   for (let i = 0; i < 6; i += 1) trips.push(await trip({ vehicle_id: v.id, status: 'planned', trip_date: today() }));
-  const results = await Promise.all(trips.map((t) => move(t.id, 'loading')));
-  assert.equal(results.filter((r) => r.status === 200).length, 1);
+  const slow = withTransaction((c) => moveTrip(pauseAfter(c, /FROM trips t\s+WHERE t.id IS DISTINCT/), trips[0].id, { status: 'loading' }));
+  await new Promise((r) => { setTimeout(r, 150); });
+  const results = await Promise.all(trips.slice(1).map((t) => move(t.id, 'loading')));
+  await slow;
+  assert.equal(results.filter((r) => r.status === 200).length, 0);
 });
 
 test('costs added by two people at once are both kept', async () => {
@@ -435,4 +439,61 @@ test('every import dialog asks for an address the server has', async () => {
   const bases = (await Promise.all((await readdir(pages)).map((name) => readFile(new URL(name, pages), 'utf8')))).flatMap((text) => [...text.matchAll(/<ImportDialog[^]*?base="([^"]+)"/g)].map((m) => m[1]));
   assert.ok(bases.length >= 6);
   for (const address of bases.flatMap((base) => [base, `${base}/preview`])) refused(await owner.post(address, new FormData()), 400, /file/i);
+});
+
+test('a hired truck entered as our own by mistake still ends up owed', async () => {
+  const v = await truck(); const t = await trip({ vehicle_id: v.id });
+  ok(await owner.put(`/vehicles/${v.id}`, { vehicle_no: v.vehicle_no, ownership: 'market', owner_name: 'Late Owner' }));
+  assert.equal(ok(await owner.get(`/trips/${t.id}`)).truck_ownership, 'market');
+  ok(await owner.patch(`/trips/${t.id}/costs`, { hire_charges: 7000 }));
+  assert.equal(Number((await one("SELECT balance FROM hire_ledger WHERE owner_name = 'Late Owner'")).balance), 7000);
+});
+
+test('a cost typed in the spreadsheet survives a cost form saved at the same moment', async () => {
+  const t = await trip();
+  const form = withTransaction((c) => saveExpenses(pauseAfter(c, /SELECT \* FROM expenses/), t.id, { diesel_cost: 300 }));
+  await new Promise((r) => { setTimeout(r, 150); });
+  ok(await owner.patch(`/workspace/trip_costs/${t.id}`, { field: 'toll', value: 80 }));
+  await form;
+  const row = await one('SELECT toll, diesel_cost FROM expenses WHERE trip_id = $1', [t.id]);
+  assert.deepEqual([Number(row.toll), Number(row.diesel_cost)], [80, 300]);
+});
+
+test('a D.O. that gets its party later passes it on, and Excel cannot type over it', async () => {
+  const o = ok(await owner.post('/delivery-orders', { do_number: 'DO-LATER', issue_date: day(-3), total_tons: 100 }), 201);
+  const v = await truck(); const d = await driver();
+  const t = ok(await owner.post('/trips', { trip_date: day(-1), vehicle_id: v.id, driver_id: d.id, delivery_order_id: o.id, weight_tons: 10, rate_per_ton: 100, status: 'delivered' }), 201);
+  const p = await party();
+  ok(await owner.put(`/delivery-orders/${o.id}`, { do_number: 'DO-LATER', issue_date: day(-3), factory_id: p.id, total_tons: 100 }));
+  ok(await owner.put(`/trips/${t.id}`, { trip_date: t.trip_date, vehicle_id: v.id, driver_id: d.id, delivery_order_id: o.id, factory_id: '', weight_tons: 10, rate_per_ton: 100 }));
+  const its = async () => (await one('SELECT factory_id FROM trips WHERE id = $1', [t.id])).factory_id;
+  assert.equal(await its(), p.id);
+  const result = ok(await owner.post('/trips/import', await sheet('Trips', ['trip_date', 'vehicle_no', 'driver_name', 'lr_number', 'do_number', 'factory_name', 'toll'], [[t.trip_date, v.vehicle_no, t.driver_name, t.lr_number, 'DO-LATER', 'Nobody Knows Ltd', 5]])));
+  assert.equal(result.updated, 1);
+  assert.equal(await its(), p.id);
+});
+
+test('booked leave survives an Excel round trip, and begins after a trip that ran into it', async () => {
+  const d = await driver();
+  ok(await owner.patch(`/drivers/${d.id}/status`, { status: 'vacation', vacation_from: day(5), vacation_to: day(9) }));
+  ok(await owner.post('/drivers/import', await sheet('Drivers', ['name', 'status'], [[d.name, 'available']])));
+  assert.equal(ok(await owner.get(`/drivers/${d.id}`)).vacation_from, day(5));
+  await query("UPDATE drivers SET vacation_from = $1, vacation_to = $2 WHERE id = $3", [day(-4), day(3), d.id]);
+  await query('DELETE FROM driver_status_history WHERE driver_id = $1', [d.id]);
+  await query("INSERT INTO driver_status_history (driver_id, status, start_date, end_date) VALUES ($1, 'on_duty', $2, $3), ($1, 'available', $4, NULL)", [d.id, day(-8), day(-2), day(-1)]);
+  await endFinishedLeave();
+  const row = ok(await owner.get(`/drivers/${d.id}`));
+  assert.equal(row.status, 'vacation');
+  assert.deepEqual(row.history.map((h) => [h.status, h.start_date, h.end_date]).reverse(), [['on_duty', day(-8), day(-2)], ['vacation', day(-1), day(3)]]);
+  refused(await owner.patch(`/drivers/${d.id}/status`, { status: 'vacation', vacation_from: day(20), vacation_to: day(22) }), 409, /on leave now/);
+});
+
+test('a shortage sheet and an invoice for the same party wait for each other', async () => {
+  const p = await party(); const a = await trip({ factory_id: p.id, weight_tons: 30 }); const b = await trip({ factory_id: p.id, weight_tons: 30 });
+  const billing = withTransaction((c) => createInvoice(pauseAfter(c, /FROM factories WHERE id = \$1 FOR NO KEY/), { factory_id: p.id, invoice_date: today(), gst_mode: 'none', legs: [{ trip_id: a.id, leg: 'out' }, { trip_id: b.id, leg: 'out' }] }, ownerId));
+  await new Promise((r) => { setTimeout(r, 150); });
+  const loaded = owner.post('/payments/reconciliation/import', await sheet('Reconciliation', ['lr_number', 'factory_weight_tons'], [[a.lr_number, 29], [b.lr_number, 28]]));
+  await billing;
+  assert.equal(ok(await loaded).created, 2);
+  assert.equal(Number((await one('SELECT SUM(balance) AS b FROM invoice_status WHERE factory_id = $1', [p.id])).b), 5700);
 });

@@ -12,6 +12,7 @@ import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
@@ -96,7 +97,11 @@ class MainActivity : Activity() {
         }.apply { visibility = View.GONE }
         fillScreen(FrameLayout(this).apply { addView(web); addView(trouble) })
         photoLost = state?.getBoolean(PHOTO) == true
-        if (state == null || web.restoreState(state) == null) load(target(intent))
+        if (stuck) {
+            stuck = false
+            troubleText.setText(R.string.stopped_help)
+            trouble.isVisible = true
+        } else if (state == null || web.restoreState(state) == null) load(target(intent))
         // A force stop, which some phones do by themselves to save battery, also removes the background check.
         if (Store(this).token != null) NoticeJob.schedule(this, true)
     }
@@ -142,6 +147,9 @@ class MainActivity : Activity() {
         @RequiresApi(26)
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             gone = true
+            val now = SystemClock.elapsedRealtime()
+            stuck = now - lastGone < 60000 // the same page ending twice in a minute would go on for ever
+            lastGone = now
             recreate()
             return true
         }
@@ -290,6 +298,8 @@ class MainActivity : Activity() {
         const val LINK = "link"
         @Volatile var visible = false
             private set
+        private var lastGone = -60000L
+        private var stuck = false
         private const val PICK = 7
         private const val PHOTO = "photo"
         private const val OLDEST_WEBVIEW = 107

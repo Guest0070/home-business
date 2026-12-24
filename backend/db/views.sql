@@ -4,7 +4,7 @@ CREATE VIEW trip_financials AS
 SELECT
   t.id, t.trip_date, t.lr_number, t.status, t.loaded_at, t.delivered_at, t.closed_at, t.cancel_reason, t.pod_received,
   t.driver_id, t.driver_name, d.phone AS driver_phone, d.status AS driver_status,
-  t.vehicle_id, v.vehicle_no, CASE WHEN t.hired_owner IS NULL THEN 'own' ELSE 'market' END AS ownership, COALESCE(t.hired_owner, v.owner_name) AS owner_name,
+  t.vehicle_id, v.vehicle_no, CASE WHEN t.hired_owner IS NULL THEN 'own' ELSE 'market' END AS ownership, COALESCE(t.hired_owner, v.owner_name) AS owner_name, v.ownership AS truck_ownership,
   t.delivery_order_id, dord.do_number,
   t.mine_id, m.name AS mine_name, t.factory_id, f.name AS factory_name,
   t.route_id, t.distance_km, t.weight_tons, t.rate_per_ton, t.received_tons,
