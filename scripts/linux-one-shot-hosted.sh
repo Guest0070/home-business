@@ -132,7 +132,8 @@ main() {
   fi
 
   start_postgres
-  if [ -f "$BACKEND/.env" ]; then
+  # A .env that is still the untouched example does not point at any database yet.
+  if [ -f "$BACKEND/.env" ] && ! grep -qxF "$(grep '^DATABASE_URL=' "$BACKEND/.env.example")" "$BACKEND/.env"; then
     say "Keeping the database and settings already in backend/.env"
   else
     if [ -z "$DB_PASSWORD" ]; then

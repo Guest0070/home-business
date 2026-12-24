@@ -39,9 +39,13 @@ export function pastedCells(text) {
   return rows;
 }
 
-function Grid({ table, rows, sort, onSort, onSave, onPaste, onUndo, onHistory }) {
+function Grid({ table, rows: incoming, sort, onSort, onSave, onPaste, onUndo, onHistory }) {
   const [at, setAt] = useState([0, 0]);
   const [edit, setEdit] = useState(null);
+  // A search or sort that answers while someone is typing waits until that cell is done.
+  const still = useRef(incoming);
+  if (!edit) still.current = incoming;
+  const rows = still.current;
   const box = useRef(null);
   const finished = useRef(false);
   const cols = table.columns;
@@ -50,8 +54,6 @@ function Grid({ table, rows, sort, onSort, onSave, onPaste, onUndo, onHistory })
   const start = (r, c, seed) => { const col = cols[c]; if (!col?.editable || !rows[r]) return; finished.current = false; setEdit({ row: rows[r], c, value: seed ?? (rows[r][col.key] ?? '') }); };
   const commit = (direction) => { if (finished.current || !edit) return; finished.current = true; const { row, c, value } = edit; setEdit(null); box.current?.focus(); onSave(row, cols[c], value); // the row itself, because the list may have been sorted or searched meanwhile
      if (direction) move(...direction); };
-  // If the row leaves the page while someone is typing in it, keep what was typed.
-  useEffect(() => { if (edit && !rows.some((r) => r.id === edit.row.id)) commit(); }, [rows]);
   const cancel = () => { finished.current = true; setEdit(null); box.current?.focus(); };
   const key = (e) => {
     if (edit) return;

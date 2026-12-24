@@ -17,6 +17,7 @@ import android.print.PrintManager
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.View
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -29,6 +30,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.core.view.isVisible
@@ -48,6 +50,9 @@ class MainActivity : Activity() {
     private var usingSaved = false
     private var chosen: ValueCallback<Array<Uri>>? = null
     private var photo: Uri? = null
+    private var photoLost = false
+    private var gone = false
+    private val live get() = ::web.isInitialized && !gone
 
     @SuppressLint("SetJavaScriptEnabled") // only our own server's pages are ever loaded
     override fun onCreate(state: Bundle?) {
@@ -86,10 +91,11 @@ class MainActivity : Activity() {
         trouble = greenPage {
             words(getString(R.string.offline_title), 28f, bold = true)
             troubleText = words("")
-            action(R.string.try_again, strong = true) { trouble.isVisible = false; load(web.url?.takeIf { Address.origin(it) == server } ?: "$server/") }
+            action(R.string.try_again, strong = true) { load(web.url?.takeIf { Address.origin(it) == server } ?: "$server/") }
             action(R.string.change_server, strong = false) { startActivity(Intent(this@MainActivity, ConnectActivity::class.java)) }
         }.apply { visibility = View.GONE }
         fillScreen(FrameLayout(this).apply { addView(web); addView(trouble) })
+        photoLost = state?.getBoolean(PHOTO) == true
         if (state == null || web.restoreState(state) == null) load(target(intent))
         // A force stop, which some phones do by themselves to save battery, also removes the background check.
         if (Store(this).token != null) NoticeJob.schedule(this, true)
@@ -97,22 +103,22 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (::web.isInitialized && intent.hasExtra(LINK)) load(target(intent))
+        if (live && intent.hasExtra(LINK)) load(target(intent))
     }
-    override fun onSaveInstanceState(state: Bundle) { super.onSaveInstanceState(state); if (::web.isInitialized) web.saveState(state) }
+    override fun onSaveInstanceState(state: Bundle) { super.onSaveInstanceState(state); if (live) web.saveState(state); state.putBoolean(PHOTO, chosen != null || photoLost) }
     override fun onStart() { super.onStart(); visible = true }
     override fun onStop() { visible = false; super.onStop() }
-    override fun onPause() { super.onPause(); if (::web.isInitialized) web.onPause() }
-    override fun onResume() { super.onResume(); if (::web.isInitialized) web.onResume() }
+    override fun onPause() { super.onPause(); if (live) web.onPause() }
+    override fun onResume() { super.onResume(); if (live) web.onResume() }
     override fun onDestroy() { if (::web.isInitialized) web.destroy(); super.onDestroy() }
 
     private fun target(intent: Intent): String = "$server/#" + (intent.getStringExtra(LINK)?.takeIf { it.startsWith("/") } ?: "/")
-    private fun load(url: String) { failed = false; web.loadUrl(url) }
+    private fun load(url: String) { failed = false; trouble.isVisible = false; web.loadUrl(url) }
 
     @Deprecated("The replacement needs Android 13; this works on every version we support.")
     @SuppressLint("GestureBackNavigation")
     override fun onBackPressed() {
-        if (!::web.isInitialized || trouble.isVisible) { moveTaskToBack(true); return }
+        if (!live || trouble.isVisible) { moveTaskToBack(true); return }
         web.evaluateJavascript("window.coalBack ? window.coalBack() : false") { closed ->
             if (closed != "true") if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
         }
@@ -132,6 +138,13 @@ class MainActivity : Activity() {
         // A tunnel answers 502 or 530 when the office computer is off.
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) { if (request.isForMainFrame && response.statusCode >= 500) unreachable(R.string.offline_help) }
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) { handler.cancel(); usingSaved = true; unreachable(R.string.unsafe_help) }
+        // Android ends the page's own process when memory runs out. Without this the whole app would close with it.
+        @RequiresApi(26)
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            gone = true
+            recreate()
+            return true
+        }
         override fun onPageFinished(view: WebView, url: String) {
             if (failed) return
             usingSaved = false
@@ -204,19 +217,19 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 29) {
                 val row = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, mime) }
                 val made = checkNotNull(contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, row))
-                checkNotNull(contentResolver.openOutputStream(made)).use { it.write(bytes) }
+                try { checkNotNull(contentResolver.openOutputStream(made)).use { it.write(bytes) } } catch (error: Exception) { contentResolver.delete(made, null, null); throw error } // no half files
                 made
             } else {
                 val file = File(checkNotNull(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)), name)
                 file.writeBytes(bytes)
                 FileProvider.getUriForFile(this, "$packageName.files", file)
             }
-        } catch (_: Exception) { null }
+        } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
         runOnUiThread {
             if (uri == null) { say(getString(R.string.save_failed)); return@runOnUiThread }
             try {
                 startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                say(getString(R.string.saved, name))
+                say(getString(if (Build.VERSION.SDK_INT >= 29) R.string.saved else R.string.saved_inside, name))
             } catch (_: ActivityNotFoundException) { say(getString(R.string.saved_app, name)) }
         }
     }
@@ -255,7 +268,12 @@ class MainActivity : Activity() {
     @Deprecated("Fine for one request on a plain Activity.")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         if (request != PICK) return super.onActivityResult(request, result, data)
-        val callback = chosen ?: return
+        val callback = chosen
+        if (callback == null) { // the phone closed the app while the camera was open, so the page no longer waits for this picture
+            if (photoLost && result == RESULT_OK) say(getString(R.string.photo_lost))
+            photoLost = false
+            return
+        }
         chosen = null
         val clip = data?.clipData
         val picked = when {
@@ -273,6 +291,7 @@ class MainActivity : Activity() {
         @Volatile var visible = false
             private set
         private const val PICK = 7
+        private const val PHOTO = "photo"
         private const val OLDEST_WEBVIEW = 107
     }
 }

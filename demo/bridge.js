@@ -45,9 +45,16 @@ window.fetch = async (address, options = {}) => {
 window.CoalApp = {
   async postMessage(text) {
     const message = JSON.parse(text);
+    if (message.type === 'print' && !window.claude) { window.print(); return; }
     if (message.type === 'print') note('Printing and saving as PDF work in the installed app. A demo page is not allowed to print.');
     if (message.type !== 'file') return;
     const data = new Blob([Uint8Array.from(atob(message.data), (c) => c.charCodeAt(0))], { type: message.mime });
+    if (!window.claude) { // an ordinary website may save files the usual way
+      const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data), download: message.name });
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      return;
+    }
     try {
       const downloads = await window.claude?.use?.('downloads');
       if (!downloads) throw new Error('unavailable');

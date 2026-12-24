@@ -29,6 +29,6 @@ async function run(sql, params) {
   const last = results.at(-1) || { rows: [], fields: [] };
   return { rows: last.rows, fields: last.fields, rowCount: last.fields?.length && last.rows.length ? last.rows.length : last.affectedRows || 0 };
 }
-class Client { query(text, params) { return run(text, params); } release() {} on() {} async connect() {} async end() {} }
+class Client { query(text, params) { return run(text, params); } release() {} on() {} off() {} async connect() {} async end() {} }
 class Pool extends Client { async connect() { return new Client(); } }
 export default { Pool, Client, types: { setTypeParser() {} } };

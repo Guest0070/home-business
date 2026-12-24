@@ -38,6 +38,7 @@ export function Router() {
   };
   const add = (method) => (path, ...handlers) => {
     if (typeof path === 'function') { handlers.unshift(path); path = ''; }
+    if (Array.isArray(path)) { path.forEach((one) => router[method.toLowerCase() || 'use'](one, ...handlers)); return router; }
     layers.push({ method, match: layerFor(path, Boolean(method)), handlers: handlers.flat() });
     return router;
   };

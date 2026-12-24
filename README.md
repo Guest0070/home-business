@@ -140,6 +140,15 @@ android                 the Android app, and android/e2e tests it on an emulator
 frontend/src/ui.jsx     shared buttons, forms and tables
 ```
 
+Things that have gone wrong before, so check them when you change something:
+
+- **One screen test for each import.** Server tests passed for months while two import dialogs asked for the wrong address. `ImportDialog` posts to `base` and `base/preview`.
+- **Lock before you add up.** Anything that reads trips, invoices or payments and then writes money locks them first, in this order: party, then trips, then payments.
+- **Rules that protect money live in the database** (`guard_trip`, `guard_expense`), because forms, the spreadsheet, Excel and Google all write to the same tables. In a `BEFORE` trigger, computed columns such as `freight` are still empty, so leave them out of comparisons.
+- **A form that saves a whole record sends back the `updated_at` it opened with**, so an old form cannot undo a newer change.
+- **Trips keep their own copy of what a truck or D.O. was that day** (`hired_owner`, mine, party). Never read it from today's truck or D.O.
+- **Round money with `toPaisa`,** never with plain `Math.round`.
+
 The tests make and delete their own databases, so the user in the address needs the right to create databases. Use a local PostgreSQL, never the real one:
 
 ```bash

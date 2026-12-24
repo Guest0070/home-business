@@ -49,8 +49,10 @@ class ConnectActivity : Activity() {
             problem = words("", bold = true).apply { setPadding(0, dp(12), 0, 0); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
             button = action(R.string.connect, strong = true) { connect() }
         })
-        if (state == null) fill(intent)
+        if (state == null) fill(intent) else address.setText(state.getString(TYPED))
     }
+
+    override fun onSaveInstanceState(state: Bundle) { super.onSaveInstanceState(state); state.putString(TYPED, address.text.toString()) }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); fill(intent) }
 
@@ -58,6 +60,8 @@ class ConnectActivity : Activity() {
         val given = intent.data?.takeIf { it.isHierarchical }?.getQueryParameter("server") ?: Store(this).server ?: return
         address.setText(given.take(200))
     }
+
+    private companion object { const val TYPED = "typed" }
 
     private fun connect() {
         val url = when (val read = Address.read(address.text.toString())) {

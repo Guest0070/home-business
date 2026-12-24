@@ -15,8 +15,8 @@ android {
         applicationId = "com.coaltms.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         buildConfigField("boolean", "TRIAL", "false")
     }
     signingConfigs {

@@ -398,7 +398,7 @@ test('a driver update sent twice is kept once, and an old one keeps its time', a
   const t = await trip({ status: 'in_transit', trip_date: day(-9), driver_id: d.id });
   const at = new Date(Date.now() - 8 * 86400000).toISOString();
   const stop = { halt_type: 'breakdown', at };
-  await Promise.all([his.post(`/me/trips/${t.id}/halt`, stop), his.post(`/me/trips/${t.id}/halt`, stop)]);
+  for (const r of await Promise.all([1, 2, 3, 4].map(() => his.post(`/me/trips/${t.id}/halt`, stop)))) ok(r, 201);
   ok(await his.post(`/me/trips/${t.id}/halt/end`, {}));
   await his.post(`/me/trips/${t.id}/halt`, stop);
   const halts = (await query('SELECT * FROM trip_halt_logs WHERE trip_id = $1', [t.id])).rows;

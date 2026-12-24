@@ -70,13 +70,14 @@ class NoticeJob : JobService() {
                 connection.setRequestProperty("Authorization", "Bearer $token")
                 when (connection.responseCode) {
                     200 -> connection.inputStream.bufferedReader().use { it.readText() }
-                    401 -> { store.token = null; schedule(context, false); return }
+                    401 -> { if (store.token == token) { store.token = null; schedule(context, false) }; return } // unless he signed in again meanwhile
                     else -> return
                 }
             } finally { connection.disconnect() }
             val list = JSONArray(text).let { all -> List(all.length()) { all.getJSONObject(it) } }
             val seen = store.seen
-            store.seen = list.map { it.getString("id") }.toSet()
+            // The server sends only the first few, so one that drops out of the list and comes back is still an old one.
+            store.seen = list.map { it.getString("id") }.toSet().let { now -> if (seen == null || seen.size > 500) now else seen + now }
             if (quiet || seen == null) return
             val fresh = list.filter { it.getString("id") !in seen }
             if (fresh.size > 4) show(context, MANY, context.getString(R.string.many_notices, fresh.size), fresh.joinToString("\n") { it.getString("title") }, "/")

@@ -3,7 +3,7 @@
 //   node scripts/app.mjs start dev    run with live reload, for changing the code
 //   node scripts/app.mjs stop | status | prepare
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -42,23 +42,30 @@ function npm(folder, ...args) {
   // npm is a .cmd file on Windows, which only starts through a shell. The arguments are fixed words.
   execFileSync('npm', args, { cwd: at(folder), stdio: 'inherit', shell: windows });
 }
-const time = (file) => (fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0);
-function newest(folder) {
-  return fs.readdirSync(folder, { withFileTypes: true }).reduce((max, entry) => Math.max(max, entry.isDirectory() ? newest(path.join(folder, entry.name)) : time(path.join(folder, entry.name))), 0);
+// Judged by content, not by date: files from a downloaded ZIP can be older than the last build and still be new.
+const filesIn = (place) => (!fs.existsSync(place) ? [] : fs.statSync(place).isFile() ? [place] : fs.readdirSync(place).sort().flatMap((name) => filesIn(path.join(place, name))));
+function print(...places) {
+  const hash = createHash('sha256');
+  for (const file of places.flatMap(filesIn)) hash.update(path.relative(root, file)).update(fs.readFileSync(file));
+  return hash.digest('hex');
 }
+const kept = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
 function prepare(dev) {
   if (Number(process.versions.node.split('.')[0]) < 20) stop(`Node.js 20 or newer is needed. This computer has ${process.version}.`);
   prepareEnv();
   for (const folder of ['backend', 'frontend']) {
-    if (time(at(folder, 'package-lock.json')) > time(at(folder, 'node_modules', '.package-lock.json'))) {
+    const wanted = print(at(folder, 'package-lock.json'));
+    if (kept(at(folder, 'node_modules', '.installed')) !== wanted) {
       console.log(`Installing ${folder} packages...`);
       npm(folder, 'ci', '--no-audit', '--no-fund');
+      fs.writeFileSync(at(folder, 'node_modules', '.installed'), wanted);
     }
   }
-  const source = Math.max(newest(at('frontend', 'src')), newest(at('frontend', 'public')), time(at('frontend', 'index.html')), time(at('frontend', 'package-lock.json')));
-  if (!dev && source > time(at('frontend', 'dist', 'index.html'))) {
+  const source = print(at('frontend', 'src'), at('frontend', 'public'), at('frontend', 'index.html'), at('frontend', 'vite.config.js'), at('frontend', 'package-lock.json'));
+  if (!dev && (kept(at('runtime', 'screens.built')) !== source || !fs.existsSync(at('frontend', 'dist', 'index.html')))) {
     console.log('Building the screens...');
     npm('frontend', 'run', 'build');
+    fs.writeFileSync(at('runtime', 'screens.built'), source);
   }
 }
 
@@ -112,7 +119,11 @@ async function start(dev) {
   }
   const pid = launch('backend', ['src/server.js'], 'backend', dev ? { NODE_ENV: 'development' } : { NODE_ENV: 'production', SERVE_FRONTEND: 'true', FRONTEND_DIST: '../frontend/dist' });
   let ready = false;
-  for (let i = 0; i < 120 && alive(pid) && !(ready = await healthy(port)); i += 1) await wait(500);
+  // An update of a big database, with its backup, can take minutes. It must not be cut off while it is still working.
+  for (let i = 0; i < 1800 && alive(pid) && !(ready = await healthy(port)); i += 1) {
+    if (i === 60) console.log('Still starting. A database update can take a few minutes, please leave this window open.');
+    await wait(500);
+  }
   const log = fs.readFileSync(at('runtime', 'backend.log'), 'utf8');
   if (!ready) { await stopApp(); stop(`The app did not start. The log says:\n\n${log.slice(-2500)}`); }
   if (dev) launch('frontend', [path.join('node_modules', 'vite', 'bin', 'vite.js'), '--host', '127.0.0.1', '--port', '5173'], 'frontend', { VITE_API_URL: `http://127.0.0.1:${port}/api` });
@@ -126,7 +137,7 @@ async function start(dev) {
 
 const [command = 'start', mode] = process.argv.slice(2);
 if (command === 'start') await start(mode === 'dev');
-else if (command === 'prepare') prepare(false);
+else if (command === 'prepare') { fs.mkdirSync(at('runtime'), { recursive: true }); prepare(false); }
 else if (command === 'stop') { await stopApp(); console.log(pm2Runs() ? 'PM2 still runs this app. Use "pm2 stop coal-tms".' : 'Coal TMS stopped.'); } else if (command === 'status') {
   const port = Number(process.env.PORT || readEnv().PORT || 4000);
   const ok = await healthy(port);

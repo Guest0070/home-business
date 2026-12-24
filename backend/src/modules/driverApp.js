@@ -59,9 +59,12 @@ router.post('/trips/:id/halt', validate(idParam), validate(body({ halt_type: z.e
   const at = whenHappened(req.body.at);
   const again = at && (await query('SELECT * FROM trip_halt_logs WHERE trip_id = $1 AND reported_by = $2 AND started_at = $3', [req.params.id, req.user.id, at])).rows[0];
   if (again) return again; // sent twice, and the stop may be over by now
-  const open = await openHalt(req.params.id);
-  if (open?.halt_type === req.body.halt_type && open.reported_by === req.user.id) return open;
-  return startHalt(req.params.id, { ...req.body, at: whenHappened(req.body.at) }, req.user.id);
+  const mine = async () => { const open = await openHalt(req.params.id); return open?.halt_type === req.body.halt_type && open.reported_by === req.user.id ? open : null; };
+  return (await mine()) || startHalt(req.params.id, { ...req.body, at }, req.user.id).catch(async (error) => {
+    const twin = error.statusCode === 409 && await mine(); // the same report arrived twice at the same moment
+    if (twin) return twin;
+    throw error;
+  });
 }, 201));
 router.post('/trips/:id/halt/end', validate(idParam), validate(body({ at: happened })), handle(async (req) => {
   await ownTrip(req);

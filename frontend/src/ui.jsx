@@ -216,6 +216,8 @@ export function Picker({ options, value, onChange, placeholder = 'Type to search
 }
 
 // ---------------------------------------------------------------- forms
+/** ₹1,500/- or १५०० from a message or bill, as a number the field accepts. Blank when it is not a number. */
+const plainNumber = (text) => { const t = text.replace(/[०-९]/g, (d) => '०१२३४५६७८९'.indexOf(d)).replace(/₹|rs\.?|inr|[,\s]|\/-?$/gi, ''); return /^\d+(\.\d+)?$/.test(t) ? t : ''; };
 /** One field from a description: { name, label, type, options, hint, required, wide, ... } */
 export function Field({ field, value, onChange, error, form }) {
   const id = useId();
@@ -232,7 +234,7 @@ export function Field({ field, value, onChange, error, form }) {
     control = <Picker id={id} options={field.options || []} value={value} placeholder={field.placeholder} custom={field.custom && { ...field.custom(form), onChange: (name) => onChange('', { custom: name }) }} invalid={Boolean(error)} onChange={(v, option) => onChange(v, option)} />;
   } else if (type === 'textarea') control = <textarea rows={3} {...common} onChange={(e) => onChange(e.target.value)} />;
   else if (type === 'number' || type === 'money') {
-    control = <div className={type === 'money' ? 'with-unit' : undefined}>{type === 'money' && <i aria-hidden>₹</i>}<input {...common} type="number" inputMode="decimal" step="any" min={field.min ?? 0} data-name={field.name} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => onChange(e.target.value)} /></div>;
+    control = <div className={type === 'money' ? 'with-unit' : undefined}>{type === 'money' && <i aria-hidden>₹</i>}<input {...common} type="number" inputMode="decimal" step="any" min={field.min ?? 0} data-name={field.name} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => onChange(e.target.value)} onPaste={(e) => { const n = plainNumber(e.clipboardData.getData('text/plain')); if (n) { e.preventDefault(); onChange(n); } }} /></div>;
   } else control = <input {...common} type={type} data-name={field.name} maxLength={field.max || 500} autoComplete={field.autoComplete || 'off'} onChange={(e) => onChange(field.upper ? e.target.value.toUpperCase() : e.target.value)} />;
   return (
     <div className={`field${field.wide ? ' wide' : ''}${error ? ' field-bad' : ''}`}>

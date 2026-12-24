@@ -29,4 +29,6 @@
     <string name="many_notices">Things that need attention: %1$d</string>
     <string name="pending_title">Updates are waiting</string>
     <string name="pending_help">Open the app once to send them to the office.</string>
+    <string name="photo_lost">The picture did not arrive because the phone closed the app. Please take it again.</string>
+    <string name="saved_inside">Opened %1$s. This copy is deleted if the app is removed, so share it to keep it.</string>
 </resources>
