@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pool } from './db.js';
+import { borrow, pool } from './db.js';
 
 const dbDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../db');
 
@@ -11,9 +11,18 @@ async function dropViews(client) {
   for (const { table_name: name } of views.rows) await client.query(`DROP VIEW IF EXISTS "${name}" CASCADE`);
 }
 
+/** True when this start will change the structure of a database that already holds data. */
+export async function upgradeWaiting() {
+  const files = (await readdir(path.join(dbDir, 'migrations'))).filter((f) => f.endsWith('.sql'));
+  if (!(await pool.query("SELECT to_regclass('public.trips') AS t")).rows[0].t) return false;
+  if (!(await pool.query("SELECT to_regclass('public.schema_migrations') AS t")).rows[0].t) return true;
+  const done = new Set((await pool.query('SELECT name FROM schema_migrations')).rows.map((r) => r.name));
+  return files.some((f) => !done.has(f));
+}
+
 /** Brings any database, empty or old, to the current structure. Runs on every start. */
 export async function migrate({ log = console.log } = {}) {
-  const client = await pool.connect();
+  const { client, giveBack } = await borrow();
   try {
     await client.query('SELECT pg_advisory_lock(724501)');
     await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, checksum TEXT, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
@@ -54,6 +63,6 @@ export async function migrate({ log = console.log } = {}) {
     }
   } finally {
     await client.query('SELECT pg_advisory_unlock(724501)').catch(() => {});
-    client.release();
+    giveBack();
   }
 }

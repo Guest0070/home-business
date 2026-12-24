@@ -23,8 +23,20 @@ export const pool = new pg.Pool({
 });
 pool.on('error', (error) => console.error('Idle database connection failed:', error.message));
 
-export async function withTransaction(work) {
+/**
+ * A borrowed connection whose loss cannot take the server down. Without a listener,
+ * PostgreSQL restarting in the middle of a save would end the whole app.
+ */
+export async function borrow() {
   const client = await pool.connect();
+  let lost = null;
+  const onError = (error) => { lost = error; console.error('Database connection lost:', error.message); };
+  client.on('error', onError);
+  return { client, giveBack: () => { client.off('error', onError); client.release(lost || undefined); } };
+}
+
+export async function withTransaction(work) {
+  const { client, giveBack } = await borrow();
   try {
     await client.query('BEGIN');
     await client.query("SELECT set_config('app.user_id', $1, TRUE)", [currentUserId()]);
@@ -35,7 +47,7 @@ export async function withTransaction(work) {
     await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally {
-    client.release();
+    giveBack();
   }
 }
 

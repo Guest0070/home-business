@@ -11,7 +11,7 @@ SELECT
   CASE WHEN t.received_tons IS NOT NULL AND t.weight_tons IS NOT NULL THEN GREATEST(t.weight_tons - t.received_tons, 0) END AS shortage_tons,
   t.return_party_id, COALESCE(rp.name, t.return_party_name) AS return_party_name,
   t.return_from_name, t.return_to_name, t.return_weight_tons, t.return_rate_per_ton, t.return_notes, t.notes,
-  t.created_at, t.updated_at,
+  t.created_at, GREATEST(t.updated_at, e.updated_at) AS updated_at,
   x.outward_freight, x.return_freight, x.outward_freight + x.return_freight AS freight,
   COALESCE(e.diesel_litres, 0) AS diesel_litres, COALESCE(e.diesel_cost, 0) AS diesel_cost,
   COALESCE(e.driver_allowance, 0) AS driver_allowance, COALESCE(e.toll, 0) AS toll,

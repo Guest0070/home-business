@@ -38,6 +38,7 @@ function fail(key) {
   else attempts.set(key, { count: 1, until: Date.now() + windowMs });
   if (attempts.size > 5000) for (const [k, v] of attempts) if (v.until < Date.now()) attempts.delete(k);
 }
+const forgive = (key) => { const entry = attempts.get(key); if (entry) entry.count -= 1; };
 export const resetAttempts = () => attempts.clear();
 
 export function checkPasswordStrength(password, role) {
@@ -57,21 +58,24 @@ export function isLocalRequest(req) {
 export async function loginUser({ login, password, device }, req) {
   const identifier = login.trim().toLowerCase();
   const ip = req.ip || '';
-  check(`u:${identifier}`, 8);
-  check(`i:${ip}`, 60);
   const phone = /^[\d\s+()-]{10,}$/.test(identifier) ? normalisePhone(identifier) : null;
+  // One count per person however the number is typed, taken before the slow password check so that guesses sent together all count.
+  const who = `u:${phone || identifier}`;
+  check(who, 8);
+  check(`i:${ip}`, 60);
+  fail(who);
+  fail(`i:${ip}`);
   const result = await query('SELECT * FROM users WHERE LOWER(email) = $1 OR phone = $2 LIMIT 1', [identifier, phone]);
   const user = result.rows[0];
   const ok = await bcrypt.compare(password, user?.password_hash || dummyHash);
   if (!ok || !user?.is_active) {
-    fail(`u:${identifier}`);
-    fail(`i:${ip}`);
     throw new ApiError(401, 'Wrong login or password');
   }
+  forgive(`i:${ip}`);
+  attempts.delete(who);
   if (password === shippedPassword && !isLocalRequest(req)) {
     throw new ApiError(403, 'This login still has the default password, which is public. Sign in from the office computer and change it first.');
   }
-  attempts.delete(`u:${identifier}`);
   await query('UPDATE users SET last_login_at = NOW() WHERE id = $1', [user.id]);
   return { user: publicUser(user), token: createToken(user, device === 'app') };
 }
@@ -79,10 +83,11 @@ export async function loginUser({ login, password, device }, req) {
 export async function changePassword(user, { current_password: current, new_password: next }) {
   const row = (await query('SELECT * FROM users WHERE id = $1', [user.id])).rows[0];
   check(`p:${user.id}`, 8);
+  fail(`p:${user.id}`);
   if (!(await bcrypt.compare(current, row.password_hash))) {
-    fail(`p:${user.id}`);
     throw new ApiError(400, 'Your current password is wrong');
   }
+  attempts.delete(`p:${user.id}`);
   if (current === next) throw new ApiError(400, 'Choose a password you have not used here');
   checkPasswordStrength(next, user.role);
   const updated = await query(

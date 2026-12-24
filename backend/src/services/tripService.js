@@ -38,15 +38,18 @@ async function byIdOrName(client, table, id, name, label) {
 }
 
 async function resolveVehicle(client, input) {
-  const row = (await client.query(
-    given(input.vehicle_id) ? 'SELECT * FROM vehicle_overview WHERE id = $1' : 'SELECT * FROM vehicle_overview WHERE UPPER(vehicle_no) = UPPER($1)',
-    [given(input.vehicle_id) ? input.vehicle_id : String(input.vehicle_no || '').trim()]
-  )).rows[0];
+  const id = given(input.vehicle_id) ? input.vehicle_id
+    : (await client.query('SELECT id FROM vehicles WHERE UPPER(vehicle_no) = UPPER($1)', [String(input.vehicle_no || '').trim()])).rows[0]?.id;
+  const row = id && (await client.query('SELECT * FROM vehicle_overview WHERE id = $1', [id])).rows[0];
   if (!row) throw new ApiError(400, given(input.vehicle_no) ? `Truck ${input.vehicle_no} was not found` : 'Choose a truck');
   return row;
 }
 
-async function resolveDriver(client, input) {
+async function resolveDriver(client, input, old) {
+  // A trip keeps the driver it had, even after he was archived or shares his name with someone.
+  if (old && (given(input.driver_id) ? input.driver_id === old.driver_id : String(input.driver_name || '').trim().toLowerCase() === (old.driver_name || '').toLowerCase())) {
+    return { id: old.driver_id, name: old.driver_name };
+  }
   if (given(input.driver_id)) {
     const row = (await client.query('SELECT id, name, status FROM drivers WHERE id = $1 AND is_active', [input.driver_id])).rows[0];
     if (!row) throw new ApiError(400, 'That driver was not found');
@@ -64,6 +67,9 @@ async function resolveDriver(client, input) {
 
 /** Checks that only matter when a truck is about to move, not when old paperwork is typed in. */
 async function assertCanMove(client, trip, vehicle) {
+  // Two people starting the same truck or driver at the same moment: the second one waits here, then sees the clash.
+  await client.query('SELECT id FROM vehicles WHERE id = $1 FOR NO KEY UPDATE', [vehicle.id]);
+  await client.query('SELECT id FROM drivers WHERE id = $1 FOR NO KEY UPDATE', [trip.driver_id]);
   if (!vehicle.is_active) throw new ApiError(409, `${vehicle.vehicle_no} is archived`);
   if (vehicle.status === 'repair') throw new ApiError(409, `${vehicle.vehicle_no} is in the workshop`);
   if (vehicle.dispatch_compliance_status === 'blocked') throw new ApiError(409, `${vehicle.vehicle_no} cannot start: ${vehicle.dispatch_compliance_reason}`);
@@ -78,7 +84,7 @@ async function assertCanMove(client, trip, vehicle) {
   }
   const driver = (await client.query('SELECT name, status, vacation_from, vacation_to, license_expiry FROM drivers WHERE id = $1', [trip.driver_id])).rows[0];
   if (driver?.status === 'inactive') throw new ApiError(409, `${driver.name} is marked inactive`);
-  if (driver?.status === 'vacation' && driver.vacation_from <= today() && driver.vacation_to >= today()) throw new ApiError(409, `${driver.name} is on leave until ${driver.vacation_to}`);
+  if (driver?.vacation_from <= today() && driver?.vacation_to >= today()) throw new ApiError(409, `${driver.name} is on leave until ${driver.vacation_to}`);
   if (driver?.license_expiry && driver.license_expiry < today()) throw new ApiError(409, `${driver.name}'s driving licence expired on ${driver.license_expiry}`);
 }
 
@@ -86,6 +92,7 @@ const expenseNumbers = ['diesel_litres', 'diesel_cost', 'driver_allowance', 'tol
 const expenseFlags = ['diesel_by_driver', 'toll_by_driver'];
 
 export async function saveExpenses(client, tripId, input = {}) {
+  await client.query('SELECT id FROM trips WHERE id = $1 FOR UPDATE', [tripId]); // two people adding costs at once must not undo each other
   const row = (await client.query('SELECT * FROM expenses WHERE trip_id = $1', [tripId])).rows[0];
   const values = [
     ...expenseNumbers.map((key) => (given(input[key]) ? Number(input[key]) : Number(row?.[key] || 0))),
@@ -110,10 +117,14 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
   const old = existingId ? (await client.query('SELECT * FROM trips WHERE id = $1 FOR UPDATE', [existingId])).rows[0] : null;
   if (existingId && !old) throw new ApiError(404, 'Trip not found');
   if (old && ['closed', 'cancelled'].includes(old.status)) throw new ApiError(409, `Trip ${old.lr_number || ''} is ${old.status}. Reopen it before changing it.`);
+  if (old && input.updated_at) {
+    const now = (await getTripRow(client, old.id)).updated_at;
+    if (new Date(input.updated_at).getTime() !== now.getTime()) throw new ApiError(409, 'Someone else changed this trip while you had it open. Close this form, look at the trip again, then make your change.');
+  }
   const pick = (key) => (given(input[key]) ? input[key] : (old && (partial || input[key] === undefined) ? old[key] : null));
 
   const vehicle = given(input.vehicle_id) || given(input.vehicle_no) || !old ? await resolveVehicle(client, input) : await resolveVehicle(client, { vehicle_id: old.vehicle_id });
-  const driver = given(input.driver_id) || given(input.driver_name) || !old ? await resolveDriver(client, input) : { id: old.driver_id, name: old.driver_name };
+  const driver = given(input.driver_id) || given(input.driver_name) || !old ? await resolveDriver(client, input, old) : { id: old.driver_id, name: old.driver_name };
 
   let order = null;
   const orderId = given(input.do_number) ? null : pick('delivery_order_id');
@@ -195,6 +206,8 @@ export async function moveTrip(client, id, { status, weight_tons: weight, receiv
     if (!given(reason)) throw new ApiError(400, 'Say why the trip is cancelled');
     const billed = await client.query('SELECT i.invoice_no FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id WHERE l.trip_id = $1 AND l.is_active', [id]);
     if (billed.rows[0]) throw new ApiError(409, `This trip is on invoice ${billed.rows[0].invoice_no}. Cancel the invoice first.`);
+    const cut = await client.query("SELECT 1 FROM payments WHERE trip_id = $1 AND payment_type = 'shortage_deduction' LIMIT 1", [id]);
+    if (cut.rows[0]) throw new ApiError(409, 'A shortage deduction is recorded for this trip. Delete it under Payments first.');
   }
   const newWeight = given(weight) ? Number(weight) : trip.weight_tons;
   if (status === 'closed' && !(Number(newWeight) > 0)) throw new ApiError(400, 'Enter the loaded weight before closing the trip');
@@ -202,6 +215,7 @@ export async function moveTrip(client, id, { status, weight_tons: weight, receiv
     `UPDATE trips SET status = $1::trip_status, weight_tons = $2, received_tons = COALESCE($3, received_tons),
       loaded_at = CASE WHEN $1::text = 'in_transit' THEN COALESCE(loaded_at, $6::timestamptz, NOW()) WHEN $1::text IN ('planned', 'loading') THEN NULL ELSE loaded_at END,
       delivered_at = CASE WHEN $1::text = 'delivered' THEN COALESCE(delivered_at, GREATEST($6::timestamptz, loaded_at), NOW()) WHEN $1::text IN ('planned', 'loading', 'in_transit') THEN NULL ELSE delivered_at END,
+      pod_received = CASE WHEN $1::text IN ('planned', 'loading', 'in_transit') THEN FALSE ELSE pod_received END,
       closed_at = CASE WHEN $1::text = 'closed' THEN NOW() ELSE NULL END,
       cancel_reason = CASE WHEN $1::text = 'cancelled' THEN $4 ELSE NULL END, updated_at = NOW()
      WHERE id = $5`,

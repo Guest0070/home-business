@@ -42,7 +42,13 @@ router.post('/trips/:id/status', validate(idParam), validate(body({
   status: z.enum(['loading', 'in_transit', 'delivered']), weight_tons: f.optNumber(0.1, 200), received_tons: f.optNumber(0, 200), at: happened
 })), handle(async (req) => {
   const trip = await ownTrip(req);
-  if (trip.status === req.body.status) return { ok: true, repeated: true };
+  if (trip.status === req.body.status) {
+    // The office was quicker, or this is the same update again. What the driver knows and the office left blank is still saved.
+    const field = { in_transit: 'weight_tons', delivered: 'received_tons' }[trip.status];
+    const value = field && req.body[field];
+    if (value !== undefined && value !== null) await query(`UPDATE trips SET ${field} = $1, updated_at = NOW() WHERE id = $2 AND ${field} IS NULL`, [value, trip.id]);
+    return { ok: true, repeated: true };
+  }
   const forward = { planned: ['loading'], loading: ['in_transit'], in_transit: ['delivered'] };
   if (!forward[trip.status]?.includes(req.body.status)) throw new ApiError(409, 'The office has already changed this trip. Refresh the page.');
   await withTransaction((client) => moveTrip(client, trip.id, req.body, { at: whenHappened(req.body.at) }));

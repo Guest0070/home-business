@@ -79,8 +79,9 @@ function mapLedgerVoucherPreset(kind, rows) {
   if (kind === 'payments') {
     return rows.map((row) => ({
       Date: formatDateValue(row.payment_date),
-      'Voucher Type': 'Receipt',
-      'Ledger Name': row.tally_ledger_name || row.bank_account_name || row.factory_name,
+      // TDS and shortage are not money received, so they must not enter Tally as receipts
+      'Voucher Type': row.payment_type === 'receipt' ? 'Receipt' : 'Journal',
+      'Ledger Name': { tds: 'TDS Receivable', shortage_deduction: 'Shortage and deductions' }[row.payment_type] || row.tally_ledger_name || row.bank_account_name || 'Cash',
       'Contra Ledger': row.factory_name,
       Amount: row.amount,
       'Dr/Cr': 'Cr',
@@ -154,15 +155,15 @@ export async function loadDataset(kind, filters = {}) {
     return query(
       `SELECT
         driver_id,
-        driver_name,
+        MAX(driver_name) AS driver_name,
         COUNT(*)::INT AS total_trips,
         ROUND(SUM(profit), 2) AS total_profit,
         ROUND(AVG(profit), 2) AS average_profit,
-        ROUND(SUM(distance_km) / NULLIF(SUM(diesel_litres), 0), 2) AS mileage,
+        ROUND(SUM(distance_km) FILTER (WHERE diesel_litres > 0) / NULLIF(SUM(diesel_litres) FILTER (WHERE distance_km IS NOT NULL), 0), 2) AS mileage,
         COUNT(*) FILTER (WHERE abnormal_diesel)::INT AS abnormal_diesel_trips
        FROM trip_financials
        ${where ? `${where} AND status <> 'cancelled'` : "WHERE status <> 'cancelled'"}
-       GROUP BY driver_id, driver_name
+       GROUP BY COALESCE(driver_id::text, driver_name), driver_id
        ORDER BY total_profit DESC, mileage DESC NULLS LAST`,
       values
     ).then((result) => result.rows);

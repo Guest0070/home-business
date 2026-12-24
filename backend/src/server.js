@@ -1,13 +1,17 @@
 import { requireJwtSecret, today } from './config/env.js';
 import { pool, query } from './config/db.js';
-import { migrate } from './config/migrate.js';
+import { migrate, upgradeWaiting } from './config/migrate.js';
 import app from './app.js';
 import { endFinishedLeave } from './modules/drivers.js';
 import { getSetupCode, needsSetup } from './services/authService.js';
-import { backupIfDue } from './services/backupService.js';
+import { backupIfDue, runBackup } from './services/backupService.js';
 
 async function start() {
   requireJwtSecret();
+  if (process.env.AUTO_BACKUP !== 'false' && await upgradeWaiting()) {
+    console.log('Making a backup before the database is updated...');
+    await runBackup().catch((error) => console.warn(`${error.message} Carrying on without a backup: an update that fails leaves the database as it was.`));
+  }
   await migrate();
   if (await needsSetup()) {
     console.log(`\n  No owner login yet. Open the app in a browser and enter this setup code: ${getSetupCode()}\n`);

@@ -218,7 +218,7 @@ async function loadWorkbookRows(buffer) {
 
 async function enrichRows(rows) {
   const lrNumbers = rows.map((row) => row.lr_number).filter(Boolean);
-  const [vehicles, deliveryOrders, mines, factories, drivers, existingTrips, routes] = await Promise.all([
+  const [vehicles, deliveryOrders, mines, factories, drivers, existingTrips, routes, sameDays] = await Promise.all([
     query(`SELECT id, vehicle_no, status, is_active FROM vehicles`),
     query(`SELECT id, do_number, mine_id, mine_name, factory_id, factory_name, rate_per_ton, pending_tons, status FROM delivery_order_progress`),
     query(`SELECT id, name FROM mines`),
@@ -265,7 +265,9 @@ async function enrichRows(rows) {
         [lrNumbers]
       )
       : Promise.resolve({ rows: [] }),
-    query(`SELECT mine_id, factory_id, distance_km FROM routes`)
+    query(`SELECT mine_id, factory_id, distance_km FROM routes`),
+    query(`SELECT v.vehicle_no, t.trip_date, t.weight_tons, t.lr_number FROM trips t JOIN vehicles v ON v.id = t.vehicle_id WHERE t.status <> 'cancelled' AND t.trip_date = ANY($1::date[])`,
+      [[...new Set(rows.filter((row) => !row.lr_number && row.trip_date).map((row) => row.trip_date))]])
   ]);
 
   const vehicleMap = new Map(vehicles.rows.map((row) => [row.vehicle_no.toUpperCase().replace(/[\s-]+/g, ''), row]));
@@ -296,6 +298,8 @@ async function enrichRows(rows) {
     }
     if (!row.lr_number) {
       row.warnings.push('LR number will be auto-generated during import');
+      const twin = sameDays.rows.find((t) => t.vehicle_no === row.vehicle_no && t.trip_date === row.trip_date && Number(t.weight_tons || 0) === Number(row.weight_tons || 0));
+      if (twin) row.warnings.push(`${row.vehicle_no} already has trip ${twin.lr_number || ''} that day with the same weight. Do not import this file twice`);
     }
 
     if (row.do_number && !deliveryOrder) {

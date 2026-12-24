@@ -69,11 +69,17 @@ paymentRoutes.post('/reconciliation/import', allow('billing.write'), excel, hand
 export const invoiceRoutes = Router();
 invoiceRoutes.use(allow('money.view'));
 invoiceRoutes.get('/', handle(async (req) => (await query(
-  'SELECT * FROM invoice_status WHERE ($1::uuid IS NULL OR factory_id = $1) ORDER BY invoice_date DESC, seq DESC LIMIT 1000', [orNull(req.query.factoryId)])).rows));
+  // every invoice still to be paid, however old, plus the newest 1,000
+  `SELECT * FROM (SELECT s.*, ROW_NUMBER() OVER (ORDER BY invoice_date DESC, seq DESC) AS place FROM invoice_status s WHERE ($1::uuid IS NULL OR factory_id = $1)) x
+   WHERE place <= 1000 OR balance > 0 ORDER BY place`, [orNull(req.query.factoryId)])).rows));
+const unbilled = 'NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.trip_id = b.trip_id AND l.leg = b.leg AND l.is_active)';
+invoiceRoutes.get('/unbilled/parties', handle(async () => (await query(
+  `SELECT b.factory_id AS id, p.name, COUNT(*)::INT AS loads, SUM(b.amount) AS amount, MIN(b.trip_date) AS oldest
+   FROM billable_legs b JOIN factories p ON p.id = b.factory_id WHERE ${unbilled} GROUP BY b.factory_id, p.name ORDER BY amount DESC, p.name`)).rows));
 invoiceRoutes.get('/unbilled', handle(async (req) => (await query(
   `SELECT b.*, p.name AS party_name FROM billable_legs b JOIN factories p ON p.id = b.factory_id
-   WHERE ($1::uuid IS NULL OR b.factory_id = $1) AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.trip_id = b.trip_id AND l.leg = b.leg AND l.is_active)
-   ORDER BY p.name, b.trip_date, b.lr_number LIMIT 2000`, [orNull(req.query.factoryId)])).rows));
+   WHERE ($1::uuid IS NULL OR b.factory_id = $1) AND ${unbilled}
+   ORDER BY b.trip_date, b.lr_number, p.name LIMIT 5000`, [orNull(req.query.factoryId)])).rows));
 invoiceRoutes.get('/:id', validate(idParam), handle(async (req) => {
   const invoice = (await query('SELECT * FROM invoice_status WHERE id = $1', [req.params.id])).rows[0];
   if (!invoice) throw new ApiError(404, 'Invoice not found');

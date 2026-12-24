@@ -129,7 +129,7 @@ function readWorkbookRows(sheet) {
       .some((value) => normaliseText(value));
     if (!anything) return;
     // Opening and closing balance lines, totals and footers have no amount moving.
-    if (![debitRaw, creditRaw, amountRaw].some((value) => normaliseText(value)) || /^(opening|closing) balance|^total/i.test(normaliseText(narrationRaw))) return;
+    if (![debitRaw, creditRaw, amountRaw].some((value) => normaliseText(value)) || /^(opening|closing) balance|^(grand )?totals?( (debits?|credits?|withdrawals?|deposits?|amount))*:?$/i.test(normaliseText(narrationRaw))) return;
     if (!normaliseText(entryDateRaw)) return;
 
     const rowData = {
@@ -151,7 +151,10 @@ function readWorkbookRows(sheet) {
 
     let direction = null;
     let amount = null;
-    try { direction = parseDirection(directionRaw); } catch (error) { rowData.errors.push(error.message); }
+    // A "Type" column often says NEFT or UPI. It only matters when there are no separate debit and credit columns.
+    if (![debitRaw, creditRaw].some((value) => Number(normaliseText(value).replace(/[^\d.]/g, '')))) {
+      try { direction = parseDirection(directionRaw); } catch (error) { rowData.errors.push(error.message); }
+    }
 
     try {
       const debit = parseAmount(debitRaw, 'debit');
@@ -288,9 +291,9 @@ export async function importBankStatement(buffer, originalName, bankAccountId, u
     for (const row of summary.rows) {
       if (row.errors.length || row.action === 'duplicate') continue;
       if (row.action === 'match') {
-        await client.query('UPDATE bank_transactions SET matched_at = NOW(), statement_hash = $1, value_date = COALESCE(value_date, $2), reference_no = COALESCE(reference_no, $3), balance_after = COALESCE($4, balance_after) WHERE id = $5 AND matched_at IS NULL',
+        const ticked = await client.query('UPDATE bank_transactions SET matched_at = NOW(), statement_hash = $1, value_date = COALESCE(value_date, $2), reference_no = COALESCE(reference_no, $3), balance_after = COALESCE($4, balance_after) WHERE id = $5 AND matched_at IS NULL',
           [row.statement_hash, row.value_date || row.entry_date, row.reference_no, row.balance_after, row.match_id]);
-        continue;
+        if (ticked.rowCount) continue; // otherwise someone removed that entry meanwhile, so the line is added below
       }
       await client.query(
         `INSERT INTO bank_transactions (

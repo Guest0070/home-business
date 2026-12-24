@@ -225,6 +225,8 @@ export async function importVehiclesFromWorkbook(buffer) {
         );
       }
     }
+    // The workshop decides, not an old file.
+    await client.query("UPDATE vehicles v SET status = 'repair' WHERE status <> 'repair' AND EXISTS (SELECT 1 FROM maintenance_jobs j WHERE j.vehicle_id = v.id AND j.closed_on IS NULL AND j.off_road)");
     const ids = await client.query('SELECT id FROM vehicles');
     await syncAssignments(client, { vehicleIds: ids.rows.map((r) => r.id) });
   });

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { postBankEntry, removeBankEntry } from './bankLinks.js';
 import { ApiError } from '../utils/apiError.js';
+import { toPaisa } from '../utils/money.js';
 
-const round = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const round = toPaisa;
 
 /** Indian financial year of a date, as '26-27'. */
 export function financialYear(date) {
@@ -11,9 +12,12 @@ export function financialYear(date) {
   return `${String(start).slice(2)}-${String(start + 1).slice(2)}`;
 }
 
+/** One change to a party's account at a time. Always taken before its invoices, payments or trips are touched. */
+const lockParty = (client, id) => client.query('SELECT id FROM factories WHERE id = $1 FOR NO KEY UPDATE', [id]);
+
 /** Sets every unused rupee a party has paid against its oldest unpaid invoices. */
 export async function settleOldestFirst(client, factoryId) {
-  await client.query('SELECT id FROM factories WHERE id = $1 FOR UPDATE', [factoryId]);
+  await lockParty(client, factoryId);
   const credits = (await client.query(
     `SELECT p.id, p.amount - COALESCE((SELECT SUM(amount) FROM payment_invoice_allocations WHERE payment_id = p.id), 0) AS free
      FROM payments p WHERE p.factory_id = $1 ORDER BY p.payment_date, p.created_at, p.id`, [factoryId])).rows.map((r) => ({ id: r.id, free: round(r.free) })).filter((r) => r.free > 0);
@@ -44,7 +48,7 @@ export async function recordReceipt(client, input, userId) {
     if (factoryId && order.factory_id && factoryId !== order.factory_id) throw new ApiError(400, 'That D.O. belongs to a different party');
     factoryId = factoryId || order.factory_id;
   }
-  const party = factoryId && (await client.query('SELECT id, name FROM factories WHERE id = $1 FOR UPDATE', [factoryId])).rows[0];
+  const party = factoryId && (await client.query('SELECT id, name FROM factories WHERE id = $1 FOR NO KEY UPDATE', [factoryId])).rows[0];
   if (!party) throw new ApiError(400, 'Choose the party that paid');
   const parts = [['receipt', input.amount], ['tds', input.tds_amount], ['shortage_deduction', input.shortage_amount]].filter(([, amount]) => Number(amount) > 0);
   if (!parts.length) throw new ApiError(400, 'Enter the amount received');
@@ -87,7 +91,9 @@ export async function recordReceipt(client, input, userId) {
 }
 
 export async function deleteReceipt(client, id) {
-  const payment = (await client.query('SELECT * FROM payments WHERE id = $1', [id])).rows[0];
+  const found = (await client.query('SELECT factory_id FROM payments WHERE id = $1', [id])).rows[0];
+  if (found) await lockParty(client, found.factory_id);
+  const payment = found && (await client.query('SELECT * FROM payments WHERE id = $1', [id])).rows[0];
   if (!payment) throw new ApiError(404, 'Payment not found');
   const rows = payment.group_id ? (await client.query('SELECT id FROM payments WHERE group_id = $1', [payment.group_id])).rows : [payment];
   for (const row of rows) {
@@ -102,9 +108,12 @@ export async function createInvoice(client, input, userId) {
   const company = (await client.query('SELECT * FROM company_settings')).rows[0];
   const party = (await client.query('SELECT * FROM factories WHERE id = $1', [input.factory_id])).rows[0];
   if (!party) throw new ApiError(400, 'Choose a party');
+  await lockParty(client, party.id);
   await client.query('SELECT pg_advisory_xact_lock(724504)');
 
   const wanted = new Set(input.legs.map((l) => `${l.trip_id}:${l.leg}`));
+  // Hold the trips still, so nobody changes a weight or rate while it is being billed.
+  await client.query('SELECT id FROM trips WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [input.legs.map((l) => l.trip_id)]);
   const legs = (await client.query(
     `SELECT b.* FROM billable_legs b WHERE b.factory_id = $1 AND b.trip_id = ANY($2::uuid[])
        AND NOT EXISTS (SELECT 1 FROM invoice_lines l WHERE l.trip_id = b.trip_id AND l.leg = b.leg AND l.is_active)
@@ -151,6 +160,9 @@ export async function createInvoice(client, input, userId) {
 }
 
 export async function cancelInvoice(client, id, reason) {
+  const found = (await client.query('SELECT factory_id FROM invoices WHERE id = $1', [id])).rows[0];
+  if (!found) throw new ApiError(404, 'Invoice not found');
+  await lockParty(client, found.factory_id);
   const row = (await client.query("UPDATE invoices SET status = 'cancelled', cancel_reason = $1 WHERE id = $2 AND status = 'issued' RETURNING *", [reason, id])).rows[0];
   if (!row) throw new ApiError(409, 'That invoice is already cancelled');
   await client.query('UPDATE invoice_lines SET is_active = FALSE WHERE invoice_id = $1', [id]);

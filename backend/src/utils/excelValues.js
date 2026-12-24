@@ -8,7 +8,8 @@ export function normaliseText(value) {
     if (value.richText) return value.richText.map((part) => part.text).join('').trim();
     if ('result' in value) return normaliseText(value.result);
     if (value.text !== undefined) return normaliseText(value.text);
-    if (value.error || value.formula || value.sharedFormula) return '';
+    if (value.error) return String(value.error); // #REF! and friends must be seen, not read as blank
+    if (value.formula || value.sharedFormula) return '';
   }
   return String(value).trim();
 }

@@ -4,7 +4,7 @@ import { today } from '../config/env.js';
 import { query, withTransaction } from '../config/db.js';
 import { can } from '../config/permissions.js';
 import { validate } from '../middleware/validate.js';
-import { postBankEntry, removeBankEntry } from '../services/bankLinks.js';
+import { assertMayUnlink, postBankEntry, removeBankEntry } from '../services/bankLinks.js';
 import { syncAssignments } from '../services/driverStatus.js';
 import { buildExpiryPdf } from '../services/expiryPdf.js';
 import { buildVehicleExportWorkbook, buildVehicleTemplateWorkbook, importVehiclesFromWorkbook, previewVehicleWorkbook } from '../services/vehicleExcelService.js';
@@ -34,6 +34,7 @@ const db = { query };
 async function removeOrArchive(table, id, label) {
   try {
     const gone = await query(`DELETE FROM ${table} WHERE id = $1 RETURNING id`, [id]);
+    if (table === 'vehicles') await query("DELETE FROM attachments WHERE entity_type = 'vehicle' AND entity_id = $1", [id]);
     if (!gone.rows[0]) throw new ApiError(404, `${label} not found`);
     return { mode: 'deleted', message: `${label} deleted` };
   } catch (error) {
@@ -78,7 +79,7 @@ vehicleRoutes.get('/:id', validate(idParam), handle(async (req) => {
   if (!vehicle) throw new ApiError(404, 'Truck not found');
   const [papers, jobs, challans, trips, totals] = await Promise.all([
     query('SELECT * FROM compliance_reminders WHERE vehicle_id = $1 ORDER BY status, due_date', [vehicle.id]),
-    query('SELECT * FROM maintenance_jobs WHERE vehicle_id = $1 ORDER BY opened_on DESC LIMIT 30', [vehicle.id]),
+    query("SELECT j.*, b.bank_account_id FROM maintenance_jobs j LEFT JOIN bank_transactions b ON b.link_kind = 'maintenance' AND b.link_id = j.id WHERE j.vehicle_id = $1 ORDER BY j.opened_on DESC LIMIT 30", [vehicle.id]),
     query('SELECT * FROM traffic_challans WHERE vehicle_id = $1 ORDER BY offence_date DESC LIMIT 30', [vehicle.id]),
     query('SELECT id, trip_date, lr_number, status, driver_name, mine_name, factory_name, weight_tons FROM trip_financials WHERE vehicle_id = $1 ORDER BY trip_date DESC, created_at DESC LIMIT 15', [vehicle.id]),
     can(req.user, 'money.view') ? query(
@@ -93,6 +94,8 @@ vehicleRoutes.post('/', allow('fleet.write'), validate(body(vehicleShape)), hand
 vehicleRoutes.put('/:id', allow('fleet.write'), validate(idParam), validate(body(vehicleShape)), handle((req) => updateRow(db, 'vehicles', req.params.id, { ...req.body, updated_at: new Date() }, 'Truck')));
 vehicleRoutes.patch('/:id/status', allow('fleet.write'), validate(idParam), validate(z.object({ body: vehicleStatus, query: z.any().optional(), params: z.any().optional() })), handle((req) => withTransaction(async (client) => {
   const busy = await client.query("SELECT lr_number FROM trips WHERE vehicle_id = $1 AND status IN ('loading', 'in_transit') LIMIT 1", [req.params.id]);
+  const now = (await client.query('SELECT status FROM vehicles WHERE id = $1', [req.params.id])).rows[0]?.status;
+  if (busy.rows[0] && now === 'repair' && req.body.status === 'available') return updateRow(client, 'vehicles', req.params.id, { status: 'on_trip', updated_at: new Date() }, 'Truck'); // repaired on the road
   if (busy.rows[0] && req.body.status !== 'repair') throw new ApiError(409, `This truck is on trip ${busy.rows[0].lr_number || ''}. Mark the trip delivered to free it.`);
   return updateRow(client, 'vehicles', req.params.id, { status: req.body.status, updated_at: new Date() }, 'Truck');
 })));
@@ -212,7 +215,7 @@ challanRoutes.post('/bulk', allow('fleet.write', 'cash.write'), validate(body({
   for (const [index, raw] of req.body.rows.entries()) {
     const skip = (reason) => result.skipped.push({ row: index + 1, challan_no: raw.challan_no, reason });
     const vehicleId = vehicles.get(raw.vehicle_no.replace(/[^A-Z0-9]/gi, '').toUpperCase());
-    const parsed = z.object(challanShape).safeParse({ ...raw, vehicle_id: vehicleId, amount: String(raw.amount ?? '').replace(/[^\d.]/g, '') });
+    const parsed = z.object(challanShape).safeParse({ ...raw, vehicle_id: vehicleId, amount: String(raw.amount ?? '').replace(/₹|rs\.?|inr|[,\s]|\/-?$/gi, '') });
     if (!vehicleId) skip(`Truck ${raw.vehicle_no || '(blank)'} is not in the list`);
     else if (!parsed.success) skip(parsed.error.issues[0].message);
     else if (known.has(parsed.data.challan_no)) skip('Already recorded');
@@ -246,6 +249,7 @@ challanRoutes.post('/pay', allow('cash.write'), validate(body({
 })));
 challanRoutes.put('/:id', allow('fleet.write', 'cash.write'), validate(idParam), validate(body(challanShape)), handle((req) => updateRow(db, 'traffic_challans', req.params.id, { ...req.body, updated_at: new Date() }, 'Challan')));
 challanRoutes.patch('/:id/status', allow('cash.write'), validate(idParam), validate(body({ status: z.enum(['pending', 'contested', 'waived']) })), handle((req) => withTransaction(async (client) => {
+  await assertMayUnlink(client, req.user, 'challan', req.params.id);
   await removeBankEntry(client, 'challan', req.params.id);
   return updateRow(client, 'traffic_challans', req.params.id, { status: req.body.status, paid_on: null, paid_amount: null, payment_ref: null, updated_at: new Date() }, 'Challan');
 })));
@@ -276,7 +280,10 @@ async function saveJob(client, input, user, id = null) {
   if (row.closed_on && row.closed_on < row.opened_on) throw new ApiError(400, 'The finish date is before the start date');
   const before = id ? (await client.query('SELECT vehicle_id FROM maintenance_jobs WHERE id = $1', [id])).rows[0] : null;
   const saved = id ? await updateRow(client, 'maintenance_jobs', id, { ...row, updated_at: new Date() }, 'Job') : await insertRow(client, 'maintenance_jobs', { ...row, created_by: user.id });
-  if (can(user, 'bank.write')) {
+  if (!can(user, 'bank.write')) {
+    const linked = (await client.query("SELECT amount FROM bank_transactions WHERE link_kind = 'maintenance' AND link_id = $1 AND matched_at IS NULL", [saved.id])).rows[0];
+    if (linked && Number(linked.amount) !== Number(saved.total_cost)) throw new ApiError(403, 'This bill was paid from a bank account, so its cost can only be changed by someone who handles the bank book.');
+  } else {
     const linked = (await client.query("SELECT bank_account_id, entry_date, matched_at FROM bank_transactions WHERE link_kind = 'maintenance' AND link_id = $1", [saved.id])).rows[0];
     if (!linked?.matched_at) {
       await removeBankEntry(client, 'maintenance', saved.id);
@@ -295,6 +302,7 @@ maintenanceRoutes.get('/', handle(async () => (await query(
 maintenanceRoutes.post('/', allow('fleet.write'), validate(body(jobShape)), handle((req) => withTransaction((c) => saveJob(c, req.body, req.user)), 201));
 maintenanceRoutes.put('/:id', allow('fleet.write'), validate(idParam), validate(body(jobShape)), handle((req) => withTransaction((c) => saveJob(c, req.body, req.user, req.params.id))));
 maintenanceRoutes.delete('/:id', allow('fleet.write'), validate(idParam), handle((req) => withTransaction(async (client) => {
+  await assertMayUnlink(client, req.user, 'maintenance', req.params.id);
   const row = (await client.query('DELETE FROM maintenance_jobs WHERE id = $1 RETURNING vehicle_id', [req.params.id])).rows[0];
   if (!row) throw new ApiError(404, 'Job not found');
   await removeBankEntry(client, 'maintenance', req.params.id);

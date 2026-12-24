@@ -4,7 +4,7 @@ import { today } from '../config/env.js';
 import { query, withTransaction } from '../config/db.js';
 import { can, redact } from '../config/permissions.js';
 import { validate } from '../middleware/validate.js';
-import { postBankEntry, removeBankEntry } from '../services/bankLinks.js';
+import { assertMayUnlink, postBankEntry, removeBankEntry } from '../services/bankLinks.js';
 import { recordDriverStatus } from '../services/driverStatus.js';
 import { buildDriverExportWorkbook, buildDriverTemplateWorkbook, importDriversFromWorkbook, previewDriverWorkbook } from '../services/driverExcelService.js';
 import { ApiError } from '../utils/apiError.js';
@@ -76,6 +76,7 @@ router.post('/cash', allow('cash.write'), validate(body({
   return row;
 }), 201));
 router.delete('/cash/:id', allow('cash.write'), validate(idParam), handle((req) => withTransaction(async (client) => {
+  await assertMayUnlink(client, req.user, 'advance', req.params.id);
   if (!(await client.query('DELETE FROM driver_advances WHERE id = $1 RETURNING id', [req.params.id])).rows[0]) throw new ApiError(404, 'Entry not found');
   await removeBankEntry(client, 'advance', req.params.id);
   return { message: 'Entry deleted' };
@@ -124,6 +125,12 @@ router.patch('/:id/status', allow('drivers.write'), validate(idParam), validate(
   const busy = (await client.query("SELECT lr_number FROM trips WHERE driver_id = $1 AND status IN ('loading', 'in_transit') LIMIT 1", [req.params.id])).rows[0];
   if (busy) throw new ApiError(409, `This driver is on trip ${busy.lr_number || ''}. Mark it delivered first.`);
   if (status === 'vacation' && (!from || !to || to < from)) throw new ApiError(400, 'Enter the first and last day of leave');
+  // Leave that starts later is only noted now, and leave already over only goes into his history. Neither changes what he is doing today.
+  if (status === 'vacation' && (from > today() || to < today())) {
+    const row = await updateRow(client, 'drivers', req.params.id, { updated_at: new Date(), ...(from > today() && { vacation_from: from, vacation_to: to }) }, 'Driver');
+    if (to < today()) await recordDriverStatus(client, { driverId: row.id, status, startDate: from, endDate: to, notes });
+    return redact(req.user, row);
+  }
   const row = await updateRow(client, 'drivers', req.params.id, {
     status, vacation_from: status === 'vacation' ? from : null, vacation_to: status === 'vacation' ? to : null, updated_at: new Date(), ...(status === 'inactive' ? { current_vehicle_id: null } : {})
   }, 'Driver');
@@ -141,14 +148,18 @@ router.delete('/:id', allow('drivers.write'), validate(idParam), handle((req) =>
     return { mode: 'archived', message: 'Driver has history, so he was archived instead of deleted' };
   }
   if (!(await client.query('DELETE FROM drivers WHERE id = $1 RETURNING id', [req.params.id])).rows[0]) throw new ApiError(404, 'Driver not found');
+  await client.query("DELETE FROM attachments WHERE entity_type = 'driver' AND entity_id = $1", [req.params.id]);
   return { mode: 'deleted', message: 'Driver deleted' };
 })));
 
-/** Called on start and once a day: drivers whose leave has ended become available again. */
+/** Called on start and once a day: leave that begins today starts, and drivers whose leave has ended become available again. */
 export async function endFinishedLeave() {
   await withTransaction(async (client) => {
     const back = await client.query("UPDATE drivers SET status = 'available', vacation_from = NULL, vacation_to = NULL, updated_at = NOW() WHERE status = 'vacation' AND vacation_to < CURRENT_DATE RETURNING id");
     for (const { id } of back.rows) await recordDriverStatus(client, { driverId: id, status: 'available', notes: 'Back from leave' });
+    await client.query("UPDATE drivers SET vacation_from = NULL, vacation_to = NULL WHERE vacation_to < CURRENT_DATE AND status <> 'vacation'");
+    const away = await client.query("UPDATE drivers SET status = 'vacation', updated_at = NOW() WHERE status = 'available' AND CURRENT_DATE BETWEEN vacation_from AND vacation_to RETURNING id, vacation_from, vacation_to");
+    for (const d of away.rows) await recordDriverStatus(client, { driverId: d.id, status: 'vacation', startDate: d.vacation_from, endDate: d.vacation_to });
   });
 }
 export default router;

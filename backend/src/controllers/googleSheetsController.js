@@ -211,7 +211,7 @@ async function exchangeCodeForTokens(code) {
 
 async function refreshAccessToken(tokenRow) {
   const refreshToken = decryptText(tokenRow.refresh_token_encrypted);
-  if (!refreshToken) throw new ApiError(401, 'Google refresh token is missing. Reconnect Google Sheets.');
+  if (!refreshToken) throw new ApiError(409, 'Google refresh token is missing. Reconnect Google Sheets.');
 
   const response = await fetch(GOOGLE_TOKEN_URL, {
     method: 'POST',
@@ -224,7 +224,7 @@ async function refreshAccessToken(tokenRow) {
     })
   });
   const data = await response.json();
-  if (!response.ok) throw new ApiError(401, data.error_description || 'Google token refresh failed', data);
+  if (!response.ok) throw new ApiError(409, data.error_description || 'Google token refresh failed', data);
 
   const expiresAt = data.expires_in
     ? new Date(Date.now() + Number(data.expires_in) * 1000)
@@ -252,7 +252,7 @@ async function accessTokenForUser(userId) {
   if (!isConfigured()) throw new ApiError(400, 'Google OAuth is not configured on this server.');
   const result = await query('SELECT * FROM google_oauth_tokens WHERE user_id = $1', [userId]);
   const tokenRow = result.rows[0];
-  if (!tokenRow) throw new ApiError(401, 'Google Sheets is not connected for this user.');
+  if (!tokenRow) throw new ApiError(409, 'Google Sheets is not connected for this user.');
 
   const expiresAt = tokenRow.expires_at ? new Date(tokenRow.expires_at).getTime() : 0;
   if (expiresAt && expiresAt > Date.now() + 60_000) {
@@ -673,6 +673,7 @@ async function buildSyncPreview(connected) {
     }
 
     updatedRecords.push({
+      appHash,
       rowNumber: sheetRow.__sheetRowNumber,
       recordId,
       changes: Object.fromEntries(
@@ -1048,6 +1049,9 @@ export async function confirmConnectedSheetSync(req, res, next) {
 
     const config = getTableConfig(connected.table_key);
     const applied = await withTransaction(async (client) => {
+      // A preview is used once, even when the push back to Google fails afterwards.
+      const claimed = await client.query('DELETE FROM google_sheet_sync_previews WHERE id = $1 RETURNING id', [previewRow.id]);
+      if (!claimed.rows[0]) throw new ApiError(409, 'These changes were already applied. Run Update From Sheets again.');
       let created = 0;
       let updated = 0;
 
@@ -1058,6 +1062,8 @@ export async function confirmConnectedSheetSync(req, res, next) {
 
       for (const item of preview.updatedRecords || []) {
         if (!item.changes || Object.keys(item.changes).length === 0) continue;
+        const row = (await client.query(`SELECT * FROM (${config.sourceSql}) source WHERE id = $1`, [item.recordId])).rows[0];
+        if (!row || (item.appHash && checksumForRow(config, row) !== item.appHash)) throw new ApiError(409, 'Something changed in the app since this preview, so nothing was applied. Run Update From Sheets again.');
         if (config.updateMode === 'expenseByTrip') {
           await updateExpenseRowFromSheet(client, config, item.recordId, item.changes, req.user.id);
         } else {
@@ -1095,12 +1101,16 @@ export async function confirmConnectedSheetSync(req, res, next) {
       return { created, updated };
     });
 
-    const accessToken = await accessTokenForUser(req.user.id);
-    const refreshed = await fetchConnectedSheetForUser(req.user.id, connected.id);
-    await withTransaction((client) => pushConnectedSheetData(client, accessToken, refreshed, req));
-    await query('DELETE FROM google_sheet_sync_previews WHERE id = $1', [previewRow.id]);
-
-    res.json({ message: 'Google Sheet changes applied to PostgreSQL.', ...applied });
+    let message = 'Google Sheet changes applied to PostgreSQL.';
+    try {
+      const accessToken = await accessTokenForUser(req.user.id);
+      const refreshed = await fetchConnectedSheetForUser(req.user.id, connected.id);
+      await withTransaction((client) => pushConnectedSheetData(client, accessToken, refreshed, req));
+    } catch (error) {
+      console.error('Google Sheet refresh failed after a sync:', error.message);
+      message = 'The changes are saved in the app, but the Google Sheet could not be refreshed. Push to it again later.';
+    }
+    res.json({ message, ...applied });
   } catch (error) {
     next(error);
   }

@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
+import { toPaisa } from '../utils/money.js';
 import { normaliseText, parseDateText } from '../utils/excelValues.js';
 import { settleOldestFirst } from './billingService.js';
 
@@ -75,7 +76,7 @@ async function enrichRows(rows) {
   const [lrTrips, vehicleTrips, existingDeductions] = await Promise.all([
     lrNumbers.length
       ? query(
-        `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton
+        `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton, status, received_tons
          FROM trip_financials
          WHERE status <> 'cancelled' AND lr_number = ANY($1::text[])`,
         [lrNumbers]
@@ -83,24 +84,29 @@ async function enrichRows(rows) {
       : Promise.resolve({ rows: [] }),
     vehicleDates.length
       ? query(
-        `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton
+        `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton, status, received_tons
          FROM trip_financials
          WHERE status <> 'cancelled' AND (vehicle_no, trip_date) IN (${vehicleDates.map((_, index) => `($${index * 2 + 1}, $${index * 2 + 2}::date)`).join(', ')})`,
         vehicleDates.flatMap((row) => [row.vehicle_no, row.trip_date])
       )
       : Promise.resolve({ rows: [] }),
-    query(`SELECT reference_no FROM payments WHERE payment_type = 'shortage_deduction' AND reference_no IS NOT NULL`)
+    query(`SELECT reference_no, amount FROM payments WHERE payment_type = 'shortage_deduction' AND reference_no IS NOT NULL`)
   ]);
 
   const byLr = new Map(lrTrips.rows.map((trip) => [trip.lr_number, trip]));
-  const byVehicleDate = new Map(vehicleTrips.rows.map((trip) => [`${trip.vehicle_no}|${trip.trip_date}`, trip]));
-  const existingReferences = new Set(existingDeductions.rows.map((row) => row.reference_no));
+  const byVehicleDate = new Map();
+  for (const trip of vehicleTrips.rows) {
+    const key = `${trip.vehicle_no}|${trip.trip_date}`;
+    byVehicleDate.set(key, [...(byVehicleDate.get(key) || []), trip]);
+  }
+  const existingReferences = new Map(existingDeductions.rows.map((row) => [row.reference_no, Number(row.amount)]));
   const seenComposite = new Set();
 
   return rows.map((row) => {
-    const trip = row.lr_number
-      ? byLr.get(row.lr_number)
-      : byVehicleDate.get(`${row.vehicle_no}|${row.trip_date}`);
+    const sameDay = row.lr_number ? [] : byVehicleDate.get(`${row.vehicle_no}|${row.trip_date}`) || [];
+    const trip = row.lr_number ? byLr.get(row.lr_number) : sameDay[0];
+    if (sameDay.length > 1) row.errors.push(`${row.vehicle_no} made ${sameDay.length} trips that day, so give the LR number`);
+    if (trip && ['planned', 'loading'].includes(trip.status)) row.errors.push('This trip has not left the mine yet');
 
     if (!row.lr_number && (!row.vehicle_no || !row.trip_date)) {
       row.errors.push('Provide lr_number or vehicle_no + trip_date');
@@ -122,7 +128,7 @@ async function enrichRows(rows) {
     const shortageTons = trip && row.factory_weight_tons !== null
       ? Math.max(tripWeight - row.factory_weight_tons, 0)
       : 0;
-    const deductionAmount = Math.round(shortageTons * Number(trip?.rate_per_ton || 0) * 100) / 100;
+    const deductionAmount = toPaisa(shortageTons.toFixed(3) * Number(trip?.rate_per_ton || 0));
     const referenceNo = trip ? buildReference(trip, row) : null;
 
     if (trip && row.factory_weight_tons > tripWeight) {
@@ -131,12 +137,21 @@ async function enrichRows(rows) {
     if (trip && shortageTons === 0) {
       row.warnings.push('No shortage detected');
     }
+    if (trip?.status === 'closed' && Number(trip.received_tons ?? -1) !== row.factory_weight_tons) {
+      row.errors.push('This trip is closed with a different received weight. Reopen it first.');
+    }
     if (trip && !trip.factory_id) {
       row.errors.push('Matched trip has no party/factory');
     }
     if (referenceNo && existingReferences.has(referenceNo)) {
-      row.action = 'duplicate';
-      row.warnings.push('Shortage deduction already exists for this LR and vehicle');
+      const before = existingReferences.get(referenceNo);
+      if (before === deductionAmount) {
+        row.action = 'duplicate';
+        row.warnings.push('Shortage deduction already exists for this LR and vehicle');
+      } else {
+        row.action = 'update';
+        row.warnings.push(`Changes the deduction from ₹${before} to ₹${deductionAmount}`);
+      }
     } else {
       row.action = deductionAmount > 0 ? 'create' : 'skip';
       if (trip && shortageTons > 0 && !deductionAmount) row.warnings.push('The trip has no rate, so no amount can be deducted');
@@ -167,6 +182,7 @@ function buildSummary(rows) {
   return {
     totalRows: rows.length,
     creates: rows.filter((row) => row.action === 'create' && row.errors.length === 0).length,
+    updates: rows.filter((row) => row.action === 'update' && row.errors.length === 0).length,
     duplicates: rows.filter((row) => row.action === 'duplicate').length,
     skipped: rows.filter((row) => row.action === 'skip' && row.errors.length === 0).length,
     failed: rows.filter((row) => row.errors.length > 0).length,
@@ -187,6 +203,15 @@ export async function importReconciliationWorkbook(buffer, userId) {
     for (const row of summary.rows) {
       if (row.errors.length) continue;
       await client.query("UPDATE trips SET received_tons = $1, updated_at = NOW() WHERE id = $2 AND status IN ('in_transit', 'delivered')", [row.factory_weight_tons, row.trip.id]);
+      if (row.action === 'update') { // the weight was corrected, so the deduction follows it
+        parties.add(row.trip.factory_id);
+        const old = (await client.query("SELECT id FROM payments WHERE reference_no = $1 AND payment_type = 'shortage_deduction'", [row.reference_no])).rows[0];
+        if (!old) continue;
+        await client.query('DELETE FROM payment_invoice_allocations WHERE payment_id = $1', [old.id]);
+        if (row.deduction_amount > 0) await client.query('UPDATE payments SET amount = $1, narration = $2 WHERE id = $3', [row.deduction_amount, `Shortage deduction for ${row.trip.lr_number || row.trip.vehicle_no}: ${row.shortage_tons.toFixed(3)} t`, old.id]);
+        else await client.query('DELETE FROM payments WHERE id = $1', [old.id]);
+        continue;
+      }
       if (row.action !== 'create') continue;
       parties.add(row.trip.factory_id);
       await client.query(
@@ -214,6 +239,7 @@ export async function importReconciliationWorkbook(buffer, userId) {
   return {
     totalRows: summary.totalRows,
     created: summary.creates,
+    updated: summary.updates,
     duplicates: summary.duplicates,
     skipped: summary.skipped,
     failed: summary.failed,

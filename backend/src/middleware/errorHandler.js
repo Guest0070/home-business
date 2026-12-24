@@ -30,6 +30,13 @@ export function errorHandler(error, _req, res, _next) {
   let statusCode = error.statusCode || 500;
   let message = error.message;
   if (error.code === 'TMS01') statusCode = 409;
+  else if (['40P01', '40001'].includes(error.code)) {
+    statusCode = 409;
+    message = 'Someone else was saving the same thing at that moment. Nothing was saved, please try again.';
+  } else if (error.code === '22001') {
+    statusCode = 400;
+    message = 'One of the texts is too long';
+  }
   else if (error.code === '23505') {
     statusCode = 409;
     message = duplicateMessages[error.constraint] || 'That record already exists';

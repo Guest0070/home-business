@@ -26,7 +26,7 @@ const tripShape = {
   trip_date: f.date(), lr_number: text(80), vehicle_id: f.uuid(), driver_id: ref(), driver_name: text(120),
   delivery_order_id: ref(), mine_id: ref(), factory_id: ref(), distance_km: positive(), weight_tons: positive(), rate_per_ton: money(),
   received_tons: money(), return_party_id: ref(), return_party_name: text(160), return_from_name: text(160), return_to_name: text(160),
-  return_weight_tons: positive(), return_rate_per_ton: money(), return_notes: text(2000), notes: text(2000), expense: expense.optional()
+  return_weight_tons: positive(), return_rate_per_ton: money(), return_notes: text(2000), notes: text(2000), expense: expense.optional(), updated_at: z.string().max(40).optional()
 };
 
 /** A dispatcher cannot see rates, so a rate or hire they send is ignored rather than wiping the real one. */
@@ -145,16 +145,18 @@ router.delete('/:id', allow('trips.approve'), validate(idParam), handle(async (r
 })));
 
 export async function startHalt(tripId, input, userId) {
-  const trip = (await query('SELECT status FROM trips WHERE id = $1', [tripId])).rows[0];
-  if (!trip) throw new ApiError(404, 'Trip not found');
-  if (!['loading', 'in_transit'].includes(trip.status)) throw new ApiError(409, 'Only a trip that is loading or on the road can be stopped');
-  const row = await query(
-    `INSERT INTO trip_halt_logs (trip_id, halt_type, location, notes, reported_by, started_at)
-     SELECT $1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()) WHERE NOT EXISTS (SELECT 1 FROM trip_halt_logs WHERE trip_id = $1 AND ended_at IS NULL) RETURNING *`,
-    [tripId, input.halt_type, input.location || null, input.notes || null, userId, input.at || null]
-  );
-  if (!row.rows[0]) throw new ApiError(409, 'This trip is already marked as stopped');
-  return row.rows[0];
+  return withTransaction(async (client) => {
+    const trip = (await client.query('SELECT status FROM trips WHERE id = $1 FOR UPDATE', [tripId])).rows[0];
+    if (!trip) throw new ApiError(404, 'Trip not found');
+    if (!['loading', 'in_transit'].includes(trip.status)) throw new ApiError(409, 'Only a trip that is loading or on the road can be stopped');
+    const row = await client.query(
+      `INSERT INTO trip_halt_logs (trip_id, halt_type, location, notes, reported_by, started_at)
+       SELECT $1, $2, $3, $4, $5, COALESCE($6::timestamptz, NOW()) WHERE NOT EXISTS (SELECT 1 FROM trip_halt_logs WHERE trip_id = $1 AND ended_at IS NULL) RETURNING *`,
+      [tripId, input.halt_type, input.location || null, input.notes || null, userId, input.at || null]
+    );
+    if (!row.rows[0]) throw new ApiError(409, 'This trip is already marked as stopped');
+    return row.rows[0];
+  });
 }
 export async function endHalt(tripId, at = null) {
   const row = await query('UPDATE trip_halt_logs SET ended_at = GREATEST(COALESCE($2::timestamptz, NOW()), started_at) WHERE trip_id = $1 AND ended_at IS NULL RETURNING *', [tripId, at]);

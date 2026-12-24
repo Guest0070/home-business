@@ -9,9 +9,17 @@ export async function recordDriverStatus(client, { driverId, status, startDate =
     await client.query('UPDATE driver_status_history SET end_date = $1, notes = COALESCE($2, notes) WHERE id = $3', [endDate, notes, last.id]);
     return;
   }
-  if (last && (!last.end_date || last.end_date >= startDate)) {
-    if (last.start_date >= startDate) await client.query('DELETE FROM driver_status_history WHERE id = $1', [last.id]);
-    else await client.query("UPDATE driver_status_history SET end_date = ($1::date - 1) WHERE id = $2", [startDate, last.id]);
+  // Make room for the new spell: cut every older one it overlaps, and keep what is left on either side.
+  const overlap = (await client.query(
+    'SELECT * FROM driver_status_history WHERE driver_id = $1 AND COALESCE(end_date, $2::date) >= $2::date AND ($3::date IS NULL OR start_date <= $3::date)', [driverId, startDate, endDate]
+  )).rows;
+  for (const spell of overlap) {
+    const after = endDate && endDate < today() && (!spell.end_date || spell.end_date > endDate);
+    if (after) {
+      await client.query('INSERT INTO driver_status_history (driver_id, status, start_date, end_date, notes) VALUES ($1,$2,$3::date + 1,$4,$5)', [driverId, spell.status, endDate, spell.end_date, spell.notes]);
+    }
+    if (spell.start_date >= startDate) await client.query('DELETE FROM driver_status_history WHERE id = $1', [spell.id]);
+    else await client.query('UPDATE driver_status_history SET end_date = ($1::date - 1) WHERE id = $2', [startDate, spell.id]);
   }
   await client.query(
     'INSERT INTO driver_status_history (driver_id, status, start_date, end_date, notes) VALUES ($1,$2,$3,$4,$5)',
@@ -36,8 +44,8 @@ export async function syncAssignments(client, { vehicleIds = [], driverIds = [] 
     if (!driver) continue;
     if (active && (driver.status !== 'on_duty' || driver.current_vehicle_id !== active.vehicle_id)) {
       await client.query(
-        "UPDATE drivers SET status = 'on_duty', current_vehicle_id = $1, vacation_from = NULL, vacation_to = NULL, updated_at = NOW() WHERE id = $2",
-        [active.vehicle_id, id]
+        "UPDATE drivers SET status = 'on_duty', current_vehicle_id = $1, vacation_from = CASE WHEN vacation_from > $3 THEN vacation_from END, vacation_to = CASE WHEN vacation_from > $3 THEN vacation_to END, updated_at = NOW() WHERE id = $2", // leave booked for later stays booked
+        [active.vehicle_id, id, today()]
       );
       if (driver.status !== 'on_duty') await recordDriverStatus(client, { driverId: id, status: 'on_duty', notes: 'Started a trip' });
     } else if (!active && driver.status === 'on_duty') {

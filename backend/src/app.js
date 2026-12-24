@@ -8,6 +8,7 @@ import { isProduction } from './config/env.js';
 import { query } from './config/db.js';
 import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
+import { once } from './middleware/once.js';
 import bankingRoutes from './modules/banking.js';
 import { hireRoutes, invoiceRoutes, paymentRoutes } from './modules/billing.js';
 import noticeRoutes, { sendAndroidApp } from './modules/phone.js';
@@ -59,7 +60,7 @@ app.use('/api', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store'
 app.use('/api/auth', authRoutes);
 app.use('/api/google', googleRoutes);
 
-app.use('/api', authenticate);
+app.use('/api', authenticate, once);
 app.use('/api/board', boardRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/settings', settingsRoutes);

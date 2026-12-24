@@ -120,7 +120,6 @@ async function enrichRows(rows) {
 
   const vehicleMap = new Map(vehicles.rows.map((row) => [row.vehicle_no.toUpperCase(), row.id]));
   const driverByLicense = new Map(drivers.rows.filter((row) => row.license_no).map((row) => [row.license_no, row]));
-  const driverByNamePhone = new Map(drivers.rows.map((row) => [`${row.name.toLowerCase()}|${row.phone || ''}`, row]));
   const driverByName = new Map();
   for (const driver of drivers.rows) {
     const key = driver.name.toLowerCase();
@@ -131,9 +130,11 @@ async function enrichRows(rows) {
 
   return rows.map((row) => {
     const exactNameMatches = driverByName.get(row.name.toLowerCase()) || [];
-    const existing = row.license_no
-      ? driverByLicense.get(row.license_no)
-      : driverByNamePhone.get(`${row.name.toLowerCase()}|${row.phone || ''}`) || (exactNameMatches.length === 1 ? exactNameMatches[0] : null);
+    // Licence first, then name and phone, then a name only one driver has. A driver known by another licence is someone else.
+    const could = exactNameMatches.filter((d) => !row.license_no || !d.license_no);
+    const samePhone = could.filter((d) => (d.phone || '') === (row.phone || ''));
+    const existing = (row.license_no && driverByLicense.get(row.license_no)) || (samePhone.length === 1 ? samePhone[0] : could.length === 1 && exactNameMatches.length === 1 && (!row.phone || !could[0].phone || !row.license_no) ? could[0] : null);
+    if (!existing && could.length > 1) row.errors.push(`there are ${could.length} drivers called ${row.name}, so give the licence number or phone of the right one`);
 
     let vehicleId = null;
     if (row.current_vehicle_no) {

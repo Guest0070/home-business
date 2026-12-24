@@ -439,7 +439,7 @@ export function buildListQuery(config, reqQuery, { exportMode = false } = {}) {
   const sortAllowed = new Set(config.columns.map((column) => column.key));
   const sortBy = sortAllowed.has(reqQuery.sortBy) ? reqQuery.sortBy : null;
   const sortDir = String(reqQuery.sortDir || 'asc').toLowerCase() === 'desc' ? 'DESC' : 'ASC';
-  const pageSize = exportMode ? 5000 : cleanPage(reqQuery.pageSize, 100, 500);
+  const pageSize = exportMode ? 200000 : cleanPage(reqQuery.pageSize, 100, 500);
   const page = exportMode ? 1 : cleanPage(reqQuery.page, 1, 100000);
 
   if (search && config.searchColumns?.length) {
@@ -481,7 +481,7 @@ export function buildListQuery(config, reqQuery, { exportMode = false } = {}) {
 }
 
 export function normalizeWorkspaceValue(rule, value) {
-  if (value === '' || value === undefined) {
+  if (value === undefined || (typeof value === 'string' && !value.trim())) {
     if (rule.nullable) return null;
     throw new ApiError(400, 'This cell cannot be blank');
   }

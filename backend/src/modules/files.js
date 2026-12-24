@@ -65,9 +65,13 @@ router.get('/:id', validate(idParam), handle(async (req, res) => {
   res.send(row.data);
 }));
 router.delete('/:id', validate(idParam), handle(async (req) => {
-  const row = (await query('SELECT entity_type FROM attachments WHERE id = $1', [req.params.id])).rows[0];
+  const row = (await query('SELECT entity_type, entity_id FROM attachments WHERE id = $1', [req.params.id])).rows[0];
   if (!row) throw new ApiError(404, 'File not found');
   if (!writePermissions[row.entity_type].some((p) => can(req.user, p))) throw new ApiError(403, 'Your login cannot remove this file');
+  if (row.entity_type === 'trip' && !can(req.user, 'trips.approve')) {
+    const settled = await query("SELECT 1 FROM trips t WHERE t.id = $1 AND (t.status = 'closed' OR EXISTS (SELECT 1 FROM invoice_lines l WHERE l.trip_id = t.id AND l.is_active))", [row.entity_id]);
+    if (settled.rows[0]) throw new ApiError(403, 'This trip is closed or billed, so only the owner or a manager can remove its slips');
+  }
   await query('DELETE FROM attachments WHERE id = $1', [req.params.id]);
   return { message: 'File removed' };
 }));
