@@ -1,0 +1,9 @@
+.two-step img { width: 210px; height: 210px; image-rendering: pixelated; background: #fff; border: 1px solid var(--line); border-radius: 6px; justify-self: center; }
+.secret { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; } .secret code, .codes code { font: 500 17px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.code-input { font-size: 24px; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.codes { margin: 0; padding: 14px 14px 14px 40px; columns: 2; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; } .codes li { padding: 3px 0; }
+@media (max-width: 420px) { .codes { padding-left: 34px; } .codes code { font-size: 15px; } }
+.gate .gate-wide { width: min(560px, 100%); background: var(--panel); border-radius: 6px; outline: 2.5px solid #fff; outline-offset: -9px; padding: 34px 32px; position: relative; z-index: 1; display: grid; gap: 14px; } .gate .gate-wide form { all: unset; display: grid; gap: 14px; }
+@media (max-width: 480px) { .gate .gate-wide { padding: 28px 22px; } }
+.key-text { font: 600 22px/1.6 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.env-lines { margin: 0; padding: 12px 14px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; font: 14px/1.6 ui-monospace, Consolas, monospace; }

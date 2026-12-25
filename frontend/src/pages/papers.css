@@ -1,0 +1,10 @@
+.sent { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; color: var(--soft); font-size: 14px; }
+.sent svg { align-self: center; color: var(--green); flex: none; }
+.sent details { flex: 1 1 100%; } .sent summary { cursor: pointer; color: var(--link); } .sent li { padding: 2px 0; }
+.send-file { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); overflow-wrap: anywhere; }
+.send-file svg { flex: none; } .send-file span { min-width: 0; } .send-file small { display: block; color: var(--soft); }
+.send-form { display: grid; gap: 12px; } .send-form textarea { resize: vertical; }
+.slip-list { list-style: none; margin: 8px 0 0; } .slip-list li { padding: 9px 0; border-top: 1px solid var(--line); display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: center; } .slip-list small { color: var(--soft); flex: 1 1 100%; }
+.slip-list a { min-width: 11em; }
+/* the first button on a phone stands at the left edge, so its menu opens to the right */
+@media (max-width: 700px) { .page-head .actions > .menu:first-child > div { left: 0; right: auto; transform-origin: top left; } }

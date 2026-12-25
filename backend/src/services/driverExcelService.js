@@ -1,7 +1,10 @@
 import ExcelJS from 'exceljs';
 import { query, withTransaction } from '../config/db.js';
-import { appendDriverStatusHistory, todayDate } from './driverStatusService.js';
+import { today } from '../config/env.js';
+import { recordDriverStatus, syncAssignments } from './driverStatus.js';
 import { ApiError } from '../utils/apiError.js';
+import { excelRows, openWorkbook } from '../utils/upload.js';
+import { normaliseText, parseDateText } from '../utils/excelValues.js';
 
 const columns = [
   { header: 'name', key: 'name', width: 24 },
@@ -30,17 +33,10 @@ function styleSheet(sheet) {
   };
 }
 
-function normaliseText(value) {
-  if (value === null || value === undefined) return '';
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  if (typeof value === 'object' && value.text) return String(value.text).trim();
-  return String(value).trim();
-}
-
 function parseMoney(value) {
   const text = normaliseText(value);
   if (!text) return null;
-  const number = Number(text);
+  const number = Number(text.replaceAll(',', ''));
   if (!Number.isFinite(number) || number < 0) throw new Error('must be a non-negative number');
   return number;
 }
@@ -51,13 +47,6 @@ function parseBoolean(value) {
   if (['yes', 'true', '1', 'active'].includes(text)) return true;
   if (['no', 'false', '0', 'inactive'].includes(text)) return false;
   throw new Error('is_active must be yes/no or true/false');
-}
-
-function parseDateText(value) {
-  const text = normaliseText(value);
-  if (!text) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error('date must use yyyy-mm-dd');
-  return text;
 }
 
 function readRows(sheet) {
@@ -131,7 +120,6 @@ async function enrichRows(rows) {
 
   const vehicleMap = new Map(vehicles.rows.map((row) => [row.vehicle_no.toUpperCase(), row.id]));
   const driverByLicense = new Map(drivers.rows.filter((row) => row.license_no).map((row) => [row.license_no, row]));
-  const driverByNamePhone = new Map(drivers.rows.map((row) => [`${row.name.toLowerCase()}|${row.phone || ''}`, row]));
   const driverByName = new Map();
   for (const driver of drivers.rows) {
     const key = driver.name.toLowerCase();
@@ -142,9 +130,11 @@ async function enrichRows(rows) {
 
   return rows.map((row) => {
     const exactNameMatches = driverByName.get(row.name.toLowerCase()) || [];
-    const existing = row.license_no
-      ? driverByLicense.get(row.license_no)
-      : driverByNamePhone.get(`${row.name.toLowerCase()}|${row.phone || ''}`) || (exactNameMatches.length === 1 ? exactNameMatches[0] : null);
+    // Licence first, then name and phone, then a name only one driver has. A driver known by another licence is someone else.
+    const could = exactNameMatches.filter((d) => !row.license_no || !d.license_no);
+    const samePhone = could.filter((d) => (d.phone || '') === (row.phone || ''));
+    const existing = (row.license_no && driverByLicense.get(row.license_no)) || (samePhone.length === 1 ? samePhone[0] : could.length === 1 && exactNameMatches.length === 1 && (!row.phone || !could[0].phone || !row.license_no) ? could[0] : null);
+    if (!existing && could.length > 1) row.errors.push(`there are ${could.length} drivers called ${row.name}, so give the licence number or phone of the right one`);
 
     let vehicleId = null;
     if (row.current_vehicle_no) {
@@ -153,8 +143,9 @@ async function enrichRows(rows) {
     }
 
     const finalStatus = row.status || existing?.status || 'available';
-    const finalVacationFrom = finalStatus === 'vacation' ? (row.vacation_from || existing?.vacation_from || null) : null;
-    const finalVacationTo = finalStatus === 'vacation' ? (row.vacation_to || existing?.vacation_to || null) : null;
+    const booked = finalStatus !== 'inactive' && existing?.vacation_from > today(); // leave that has not begun stays booked
+    const finalVacationFrom = finalStatus === 'vacation' ? (row.vacation_from || existing?.vacation_from || null) : booked ? existing.vacation_from : null;
+    const finalVacationTo = finalStatus === 'vacation' ? (row.vacation_to || existing?.vacation_to || null) : booked ? existing.vacation_to : null;
     if (finalStatus === 'vacation' && (!finalVacationFrom || !finalVacationTo)) {
       row.errors.push('vacation status requires vacation dates');
     }
@@ -203,8 +194,7 @@ function buildSummary(rows) {
 }
 
 async function loadWorkbookRows(buffer) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  const workbook = await openWorkbook(buffer);
   const sheet = workbook.getWorksheet('Drivers') || workbook.worksheets[0];
   if (!sheet) throw new ApiError(400, 'Workbook has no sheets');
   return readRows(sheet);
@@ -258,9 +248,9 @@ export async function buildDriverTemplateWorkbook() {
     ['phone', 'Optional. Blank means keep current value on updates.'],
     ['license_no', 'Optional but recommended. Blank means keep current value on updates.'],
     ['salary', 'Optional. Blank means keep current value on updates.'],
-    ['status', 'Optional. Use available, on_duty, vacation, or inactive. Blank means keep current value on updates.'],
+    ['status', 'Optional. Use available, vacation, or inactive. on_duty is set by the trip. Blank means keep current value on updates.'],
     ['current_vehicle_no', 'Optional. Must match an existing vehicle_no. Blank means keep current assignment on updates.'],
-    ['vacation_from / vacation_to', 'Only needed for vacation rows. Blank means keep current values on updates. Use yyyy-mm-dd.'],
+    ['vacation_from / vacation_to', 'Only needed for vacation rows. Blank means keep current values on updates. Dates like 23/12/2026 or 2026-12-23.'],
     ['notes', 'Optional. Blank means keep current value on updates.'],
     ['is_active', 'Optional. Use yes/no or true/false. Blank means keep current value on updates.']
   ]);
@@ -286,7 +276,7 @@ export async function buildDriverExportWorkbook() {
 
   const sheet = workbook.addWorksheet('Drivers');
   styleSheet(sheet);
-  sheet.addRows(result.rows);
+  sheet.addRows(excelRows(result));
   return workbook;
 }
 
@@ -317,10 +307,10 @@ export async function importDriversFromWorkbook(buffer) {
             existingId
           ]
         );
-        await appendDriverStatusHistory(client, {
+        await recordDriverStatus(client, {
           driverId: existingId,
           status: row.final.status,
-          startDate: row.final.status === 'vacation' ? (row.final.vacation_from || todayDate()) : todayDate(),
+          startDate: row.final.status === 'vacation' ? (row.final.vacation_from || today()) : today(),
           endDate: row.final.status === 'vacation' ? row.final.vacation_to : null,
           notes: row.final.notes
         });
@@ -345,15 +335,17 @@ export async function importDriversFromWorkbook(buffer) {
             row.final.is_active
           ]
         );
-        await appendDriverStatusHistory(client, {
+        await recordDriverStatus(client, {
           driverId: created.rows[0].id,
           status: row.final.status,
-          startDate: row.final.status === 'vacation' ? (row.final.vacation_from || todayDate()) : todayDate(),
+          startDate: row.final.status === 'vacation' ? (row.final.vacation_from || today()) : today(),
           endDate: row.final.status === 'vacation' ? row.final.vacation_to : null,
           notes: row.final.notes
         });
       }
     }
+    const ids = await client.query('SELECT id FROM drivers');
+    await syncAssignments(client, { driverIds: ids.rows.map((r) => r.id) });
   });
 
   return {

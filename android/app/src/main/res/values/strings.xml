@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Coal TMS</string>
+    <string name="connect_title">Connect to your office</string>
+    <string name="connect_help">Type the address the office gave you, or open the app page on this phone and press Connect.</string>
+    <string name="address">Server address</string>
+    <string name="address_example">Example: 192.168.1.20 or tms.example.com</string>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting…</string>
+    <string name="change_warning">This phone is connected to %1$s. Changing the server signs you out here and removes updates that were not sent yet.</string>
+    <string name="bad_address">That does not look like a server address.</string>
+    <string name="needs_https">An address on the internet must start with https, otherwise passwords can be read on the way.</string>
+    <string name="not_ours">Something answered at that address, but it is not Coal TMS. Check the address, or update the server.</string>
+    <string name="no_answer">No answer from %1$s. Check that the server is on, and that this phone is on the right network.</string>
+    <string name="offline_title">Cannot reach the office</string>
+    <string name="offline_help">%1$s does not answer. Check the internet on this phone and that the server is on.</string>
+    <string name="unsafe_help">The security certificate of %1$s is not valid, so the app did not connect.</string>
+    <string name="try_again">Try again</string>
+    <string name="change_server">Change server</string>
+    <string name="old_title">One update is needed</string>
+    <string name="old_help">This phone has an old copy of Android System WebView, which shows the screens. Update it in the Play Store, then come back here.</string>
+    <string name="old_button">Open the Play Store</string>
+    <string name="saved">Saved in Downloads: %1$s</string>
+    <string name="saved_app">No app on this phone opens this file. It is saved as %1$s.</string>
+    <string name="save_failed">The file could not be saved.</string>
+    <string name="no_camera">The camera could not be opened.</string>
+    <string name="no_app">No app on this phone can open that.</string>
+    <string name="channel">Trips and alerts</string>
+    <string name="many_notices">Things that need attention: %1$d</string>
+    <string name="pending_title">Updates are waiting</string>
+    <string name="pending_help">Open the app once to send them to the office.</string>
+    <string name="photo_lost">The picture did not arrive because the phone closed the app. Please take it again.</string>
+    <string name="saved_inside">Opened %1$s. This copy is deleted if the app is removed, so share it to keep it.</string>
+    <string name="stopped_help">The screen stopped twice, usually because the phone is low on memory. Close other apps, then try again.</string>
+</resources>

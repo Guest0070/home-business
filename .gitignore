@@ -1,4 +1,5 @@
 backend/.env
+backend/.env.before
 frontend/.env
 backend/node_modules/
 frontend/node_modules/
@@ -7,3 +8,5 @@ runtime/
 tools/
 *.log
 
+e2e/node_modules/
+e2e/test-results/

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Coal TMS</string>
+    <string name="connect_title">ऑफिस से जोड़ें</string>
+    <string name="connect_help">ऑफिस का दिया पता लिखें, या इसी फोन में ऐप वाला पेज खोलकर “ऐप जोड़ें” दबाएँ।</string>
+    <string name="address">सर्वर का पता</string>
+    <string name="address_example">जैसे: 192.168.1.20 या tms.example.com</string>
+    <string name="connect">जोड़ें</string>
+    <string name="connecting">जोड़ रहे हैं…</string>
+    <string name="change_warning">यह फोन %1$s से जुड़ा है। सर्वर बदलने पर आप यहाँ से बाहर हो जाएँगे और जो जानकारी नहीं भेजी गई वह हट जाएगी।</string>
+    <string name="bad_address">यह सर्वर का पता नहीं लगता।</string>
+    <string name="needs_https">इंटरनेट वाला पता https से शुरू होना चाहिए, नहीं तो पासवर्ड रास्ते में पढ़ा जा सकता है।</string>
+    <string name="not_ours">इस पते पर कुछ और चल रहा है, Coal TMS नहीं। पता जाँचें या सर्वर अपडेट करें।</string>
+    <string name="no_answer">%1$s से जवाब नहीं आया। देखें कि सर्वर चालू है और फोन सही नेटवर्क पर है।</string>
+    <string name="offline_title">ऑफिस से संपर्क नहीं हो रहा</string>
+    <string name="offline_help">%1$s से जवाब नहीं आ रहा। फोन का इंटरनेट देखें और पूछें कि सर्वर चालू है या नहीं।</string>
+    <string name="unsafe_help">%1$s का सुरक्षा प्रमाणपत्र सही नहीं है, इसलिए ऐप नहीं जुड़ा।</string>
+    <string name="try_again">दोबारा कोशिश करें</string>
+    <string name="change_server">सर्वर बदलें</string>
+    <string name="old_title">एक अपडेट चाहिए</string>
+    <string name="old_help">इस फोन में Android System WebView पुराना है, जिससे स्क्रीन दिखती है। Play Store में उसे अपडेट करें, फिर यहाँ वापस आएँ।</string>
+    <string name="old_button">Play Store खोलें</string>
+    <string name="saved">Downloads में सेव हुआ: %1$s</string>
+    <string name="saved_app">इस फाइल को खोलने वाला ऐप फोन में नहीं है। %1$s नाम से सेव है।</string>
+    <string name="save_failed">फाइल सेव नहीं हो सकी।</string>
+    <string name="no_camera">कैमरा नहीं खुला।</string>
+    <string name="no_app">इसे खोलने वाला ऐप फोन में नहीं है।</string>
+    <string name="channel">ट्रिप और सूचनाएँ</string>
+    <string name="many_notices">ध्यान देने वाली बातें: %1$d</string>
+    <string name="pending_title">जानकारी भेजना बाकी है</string>
+    <string name="pending_help">एक बार ऐप खोलें, ऑफिस को चली जाएगी।</string>
+    <string name="photo_lost">फोटो नहीं पहुँची, क्योंकि फोन ने ऐप बंद कर दिया था। कृपया फिर से फोटो लें।</string>
+    <string name="saved_inside">%1$s खुल गई। ऐप हटाने पर यह कॉपी मिट जाएगी, रखनी हो तो शेयर कर लें।</string>
+    <string name="stopped_help">स्क्रीन दो बार बंद हो गई, अक्सर फोन की मेमोरी कम होने से। बाकी ऐप बंद करके दोबारा कोशिश करें।</string>
+</resources>

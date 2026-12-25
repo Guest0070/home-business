@@ -1,10 +1,4 @@
-$ErrorActionPreference = 'SilentlyContinue'
-
+$ErrorActionPreference = 'Stop'
 $Node = 'C:\Program Files\nodejs\node.exe'
-if (!(Test-Path $Node)) {
-  $Node = 'node'
-}
-
-& $Node (Join-Path $PSScriptRoot 'stop-app.mjs') | Out-Null
-
-Write-Host 'Hosted backend stopped.'
+if (!(Test-Path $Node)) { $Node = 'node' }
+& $Node (Join-Path $PSScriptRoot 'app.mjs') stop

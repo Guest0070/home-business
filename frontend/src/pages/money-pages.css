@@ -1,0 +1,48 @@
+/* Follow-up, driver expenses, salaries, freight rates, quotes and the four-week view */
+.table td small.text-red { color: var(--red); } .table td small.text-amber { color: var(--amber); }
+.row-actions { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }
+.link-btn { background: none; border: 0; padding: 0 0 0 6px; color: var(--link); text-decoration: underline; text-underline-offset: 3px; font-size: inherit; }
+.talk-last { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 34ch; }
+.talks li { padding: 11px 16px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .talks li:last-child { border: 0; } .talks p { white-space: pre-line; } .talks small { color: var(--soft); font-size: 13px; }
+@media (max-width: 700px) { .row-actions { justify-content: flex-start; flex-wrap: wrap; } .row-actions .btn { min-height: 44px; } .talk-last { max-width: none; } }
+
+.claims { display: grid; gap: 10px; }
+.claim { display: grid; grid-template-columns: 112px minmax(0, 1fr) 250px; gap: 6px 16px; padding: 12px; scroll-margin: 70px 0 130px; }
+.claim h2 { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; } .claim h2 small { font: 400 14px Mukta, sans-serif; color: var(--soft); }
+.claim-photos { display: flex; flex-wrap: wrap; gap: 6px; align-content: start; }
+.claim-photo { display: grid; place-items: center; width: 112px; height: 112px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--raised); color: var(--soft); overflow: hidden; font-size: 14px; } .claim-photo img { width: 100%; height: 100%; object-fit: cover; } .claim-photo.none { border-style: dashed; }
+.claim-photos:has(:nth-child(2)) .claim-photo { width: 53px; height: 53px; }
+.claim-text { display: grid; gap: 3px; align-content: start; overflow-wrap: anywhere; } .claim-check { display: grid; gap: 4px; }
+.claim-do { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: center; } .claim-do .field { grid-column: 1 / -1; } .claim-do .field .with-unit { display: block; margin: 0; font-weight: 400; } .claim-do input { font-size: 18px; }
+.claim-keys kbd { font: 500 13px Mukta, sans-serif; border: 1px solid var(--line-strong); border-radius: 3px; padding: 0 5px; background: var(--panel); } .claim-keys { margin-bottom: 10px; }
+.claim-last { position: sticky; bottom: 12px; z-index: 6; display: flex; justify-content: space-between; align-items: center; gap: 12px; width: min(460px, 100%); margin: 14px auto 0; padding: 6px 8px 6px 16px; border-radius: 4px; background: var(--ink); color: var(--panel); } .claim-last button { min-height: 38px; padding: 0 14px; border: 1px solid currentcolor; border-radius: 4px; background: none; color: inherit; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; } .chips button { min-height: 42px; padding: 4px 14px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--panel); } .chips button[aria-pressed='true'] { border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); font-weight: 600; }
+@media (min-width: 900px) { .claim[data-at] { outline: 2px solid var(--action); outline-offset: -1px; } }
+@media (max-width: 899px), (hover: none) { .claim-keys { display: none; } .claim-last { bottom: 84px; } }
+@media (max-width: 700px) { .claim { grid-template-columns: 84px minmax(0, 1fr); } .claim-photo { width: 84px; height: 84px; } .claim-photos:has(:nth-child(2)) .claim-photo { width: 39px; height: 39px; } .claim-do { grid-column: 1 / -1; } .claim-do .btn { min-height: 50px; font-size: 17px; } .claim-do .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .claim-do .field > .with-unit { width: 50%; } }
+
+.month-step input { width: 170px; } .month-step { flex-wrap: nowrap; }
+.pay-all { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.pay-who { display: flex; gap: 10px; }
+.pay-sheet .table td { padding-inline: 9px; vertical-align: top; } .pay-sheet .table th { padding-inline: 9px; }
+.pay-in { display: inline-block; width: 98px; } .pay-in input { min-height: 34px; padding-block: 2px; text-align: right; font-variant-numeric: tabular-nums; } .pay-sheet .pay-in i { left: 9px; top: 6px; }
+.pay-in input::-webkit-inner-spin-button { appearance: none; margin: 0; } .pay-in input { appearance: textfield; }
+.pay-why { display: block; width: 98px !important; min-height: 32px; margin: 4px 0 0 auto; font-size: 14px; padding: 2px 8px; }
+.pay-bar { position: sticky; bottom: 0; z-index: 8; display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; padding: 12px 16px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 -6px 18px rgb(0 0 0 / .1); } .pay-bar > div { flex: 1 1 200px; } .pay-bar > div strong { display: block; font: 600 25px/1.15 var(--display); } .pay-bar > div span { font-size: 14px; margin-right: 10px; } .pay-bar .field { flex: 0 1 200px; }
+.pay-slip small { color: #444; } .pay-slip-side { text-align: right; }
+@media (max-width: 899px) { .pay-bar { bottom: calc(66px + env(safe-area-inset-bottom)); } }
+@media (max-width: 700px) { .pay-in, .pay-why { width: 100% !important; } .pay-sheet .table td { padding: 0; } .pay-sheet .table tr { gap: 8px 14px; } .pay-in input { min-height: 42px; text-align: left; } .pay-sheet .pay-in i { top: 10px; } .pay-who input { width: 24px; height: 24px; } .pay-who > div { flex: 1; font-size: 17px; } .pay-bar { padding: 8px 12px; gap: 6px 10px; } .pay-bar > div { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; } .pay-bar .field { flex: 1 1 100px; } .pay-bar .btn { flex: 1 1 90px; padding-inline: 8px; } .pay-slip-side { text-align: left; } }
+
+.rate-why { display: block; font-size: 14px; color: var(--soft); max-width: 52ch; }
+@media (max-width: 700px) { .table td:has(> .rate-why) { grid-column: 1 / -1; } }
+
+.quote-profit { display: grid; grid-template-columns: 1fr 1.2fr; gap: 6px; }
+.quote-rate strong { display: block; font: 600 40px/1.05 var(--display); } .quote-rate span, .quote-even { color: var(--soft); } .quote-even { margin-top: 6px; } .quote-even strong { color: var(--ink); }
+.quote-lines { width: 100%; border-collapse: collapse; margin: 12px 0 14px; } .quote-lines th { text-align: left; font-weight: 400; padding: 5px 8px 5px 0; } .quote-lines small { display: block; color: var(--soft); font-size: 13px; line-height: 1.3; } .quote-lines td { text-align: right; vertical-align: top; padding: 5px 0; white-space: nowrap; font-variant-numeric: tabular-nums; } .quote-lines .total > * { font-weight: 600; border-top: 1px solid var(--line-strong); }
+@media (min-width: 1000px) { .quote-out { position: sticky; top: 16px; } }
+
+.legend .line-key { height: 3px; width: 16px; background: var(--ink); vertical-align: middle; }
+.chart .level { stroke: var(--ink); stroke-width: 2; fill: none; } .chart .level.below { stroke: var(--red); } .chart .value.below { fill: var(--red); }
+.week-red { border-color: var(--red); } .week-end strong { color: var(--ink); } .week-end.text-red strong { color: var(--red); } .week-end strong { font: 600 21px/1 var(--display); margin-left: 6px; }
+.panel h3 > span { font-weight: 500; color: var(--soft); margin-left: 6px; }
+.flow li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); } .flow li:last-child { border: 0; } .flow li > a { min-width: 0; overflow-wrap: anywhere; } .flow li > span { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; } .flow b { font-weight: 600; } .flow small { display: block; color: var(--soft); font-size: 13px; }
