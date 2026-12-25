@@ -146,7 +146,11 @@ async function runTest(folder, pgDump) {
       const there = new URL(url); there.pathname = `/${spare}`;
       const safe = new URL(there); safe.password = '';
       try {
-        await run(restore, ['--no-owner', '--no-privileges', '--exit-on-error', `--dbname=${safe}`, dump], { env, timeout: 1800000, windowsHide: true, maxBuffer: 20 * 1024 * 1024 });
+        await run(restore, ['--no-owner', '--no-privileges', `--dbname=${safe}`, dump], { env, timeout: 1800000, windowsHide: true, maxBuffer: 20 * 1024 * 1024 }).catch((error) => {
+          // Tools newer than the server also set options it does not know. That loses nothing; any other complaint is a real failure.
+          const real = String(error.stderr || error.message).split('\n').filter((l) => /ERROR:|FATAL:|could not|Command failed/i.test(l) && !/unrecognized configuration parameter/.test(l));
+          if (real.length || !error.stderr) throw new Error(real[0] || error.message);
+        });
         const client = new pg.Client({ connectionString: there.toString(), ssl: process.env.DATABASE_SSL && process.env.DATABASE_SSL !== 'false' ? { rejectUnauthorized: process.env.DATABASE_SSL !== 'no-verify' } : undefined });
         await client.connect();
         try { result = { full: true, ...(await client.query(totalsSql)).rows[0] }; } finally { await client.end(); }

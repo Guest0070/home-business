@@ -121,7 +121,11 @@ try {
   let fresh;
   await step('notifies about a new trip while the app is closed', async () => {
     await wait(1500); shell('input keyevent KEYCODE_HOME');
-    const vehicle = (await api('/vehicles', owner)).find((v) => v.status === 'available' && v.ownership === 'own' && v.dispatch_compliance_status !== 'blocked');
+    let vehicle; // one that may start: papers in order and no bad brakes reported
+    for (const v of (await api('/vehicles', owner)).filter((x) => x.status === 'available' && x.ownership === 'own')) {
+      const ready = await api(`/trips/ready?vehicle_id=${v.id}&driver_id=${driver.driver_id}`, owner);
+      if (!ready.stop.length && !ready.hard.length) { vehicle = v; break; }
+    }
     fresh = await api('/trips', owner, { trip_date: old.trip_date, vehicle_id: vehicle.id, driver_id: driver.driver_id, weight_tons: 30, status: 'planned' });
     shell(`cmd jobscheduler run -f ${app} 1`);
     const showing = () => shell('cmd notification list').split('\n').filter((l) => l.includes(`|${app}|`) && !l.includes('ranker'));
@@ -172,6 +176,18 @@ try {
     await relaunch(); await openPage(); await page.waitForSelector('.dock'); const here = page.url();
     await page.click('a:has-text("Send summary on WhatsApp")').catch(() => {}); await wait(2500);
     assert.equal(new URL(page.url()).origin, new URL(here).origin);
+  });
+  await step('sends an LR as a PDF through the share sheet', async () => {
+    await relaunch(); await openPage(); await page.waitForSelector('.dock');
+    assert.ok(/\bshare\b/.test(await page.evaluate(() => navigator.userAgent)), 'the screens can see that this app shares');
+    await page.evaluate(async (id) => {
+      const r = await fetch(`/api/papers/lr/${id}`, { headers: { authorization: `Bearer ${localStorage.getItem('tms_token')}` } });
+      if (!r.ok) throw new Error(`LR answered ${r.status}`);
+      let data = ''; for (const b of new Uint8Array(await r.arrayBuffer())) data += String.fromCharCode(b);
+      window.CoalApp.postMessage(JSON.stringify({ type: 'share', name: 'LR.pdf', mime: 'application/pdf', text: 'LR', data: btoa(data) }));
+    }, old.id);
+    await until('the share sheet', () => /Chooser|Resolver|intentresolver/i.test(shell('dumpsys activity activities').match(/(top|m)ResumedActivity.*\n?/)[0])); await wait(1500); picture('8-share');
+    shell('input keyevent KEYCODE_BACK'); await wait(1500); await page.waitForSelector('.dock');
   });
   await step('prints', async () => {
     await relaunch(); await openPage(); await page.goto(`http://${host}:4000/#/reports`); await page.click('button:has-text("Print")');
