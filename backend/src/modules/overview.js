@@ -6,7 +6,7 @@ import { can, redact } from '../config/permissions.js';
 import { validate } from '../middleware/validate.js';
 import { loadAlerts } from '../services/alertService.js';
 import { applyExportPreset, loadDataset, toCsv } from '../services/exportService.js';
-import { backupStatus, runBackup } from '../services/backupService.js';
+import { backupStatus, outsideKey, outsideTest, runBackup } from '../services/backupService.js';
 import { ApiError } from '../utils/apiError.js';
 import { body, f } from '../utils/fields.js';
 import { allow, handle } from '../utils/handler.js';
@@ -85,7 +85,7 @@ reportRoutes.get('/summary', validate(range), handle(async (req) => {
       LEFT JOIN (SELECT vehicle_id, COUNT(*)::INT AS trips, SUM(distance_km) AS km, SUM(freight) AS freight, SUM(total_expense) AS expenses, SUM(profit) AS profit,
         ROUND(SUM(distance_km) FILTER (WHERE diesel_litres > 0) / NULLIF(SUM(diesel_litres) FILTER (WHERE distance_km IS NOT NULL), 0), 2) AS kmpl FROM trip_financials WHERE ${live} GROUP BY vehicle_id) t ON t.vehicle_id = v.id
       LEFT JOIN (SELECT vehicle_id, SUM(amount) AS cost, SUM(amount) FILTER (WHERE kind = 'workshop') AS workshop, SUM(amount) FILTER (WHERE kind = 'challans') AS challans,
-        SUM(amount) FILTER (WHERE kind = 'tolls') AS tolls, SUM(amount) FILTER (WHERE kind = 'shops') AS shops FROM other_costs WHERE cost_date BETWEEN $1 AND $2 GROUP BY vehicle_id) o ON o.vehicle_id = v.id
+        SUM(amount) FILTER (WHERE kind = 'tolls') AS tolls, SUM(amount) FILTER (WHERE kind IN ('shops', 'driver_expenses')) AS shops FROM other_costs WHERE cost_date BETWEEN $1 AND $2 GROUP BY vehicle_id) o ON o.vehicle_id = v.id
       WHERE t.vehicle_id IS NOT NULL OR o.vehicle_id IS NOT NULL ORDER BY net_profit DESC`, args),
     query(`SELECT driver_id, MAX(driver_name) AS driver_name, COUNT(*)::INT AS trips, COALESCE(SUM(distance_km), 0) AS distance_km, COALESCE(SUM(profit), 0) AS profit, COALESCE(SUM(shortage_tons), 0) AS shortage_tons,
       ROUND(SUM(distance_km) FILTER (WHERE diesel_litres > 0) / NULLIF(SUM(diesel_litres) FILTER (WHERE distance_km IS NOT NULL), 0), 2) AS kmpl, COUNT(*) FILTER (WHERE abnormal_diesel)::INT AS diesel_flags
@@ -95,8 +95,8 @@ reportRoutes.get('/summary', validate(range), handle(async (req) => {
     query(`SELECT p.name AS factory_name, COUNT(DISTINCT b.trip_id)::INT AS trips, SUM(b.tons) AS tons, SUM(b.amount) AS freight, l.pending_balance FROM billable_legs b JOIN factories p ON p.id = b.factory_id JOIN party_ledger l ON l.factory_id = p.id
       WHERE b.trip_date BETWEEN $1 AND $2 GROUP BY p.id, p.name, l.pending_balance ORDER BY freight DESC`, args),
     query(`SELECT COALESCE(SUM(diesel_cost), 0) AS diesel, COALESCE(SUM(toll), 0) AS toll, COALESCE(SUM(driver_allowance), 0) AS allowance, COALESCE(SUM(hire_charges), 0) AS hire, COALESCE(SUM(other_expenses), 0) AS other,
-      ${['workshop', 'challans', 'tolls', 'shops'].map((kind) => `(SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE kind = '${kind}' AND cost_date BETWEEN $1 AND $2) AS ${kind === 'tolls' ? 'loose_tolls' : kind}`).join(', ')},
-      ${can(req.user, 'salary.view') ? '(SELECT COALESCE(SUM(amount), 0) FROM driver_salary_payments WHERE payment_date BETWEEN $1 AND $2)' : 'NULL'} AS salaries FROM trip_financials WHERE ${live}`, args)
+      ${['workshop', 'challans', 'tolls', 'shops'].map((kind) => `(SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE kind IN ('${kind}'${kind === 'shops' ? ", 'driver_expenses'" : ''}) AND cost_date BETWEEN $1 AND $2) AS ${kind === 'tolls' ? 'loose_tolls' : kind}`).join(', ')},
+      ${can(req.user, 'salary.view') ? '(SELECT COALESCE(SUM(amount), 0) FROM driver_salary_payments WHERE payment_date BETWEEN $1 AND $2) + (SELECT COALESCE(SUM(loan_cut + cash_cut), 0) FROM salary_sheets WHERE paid_on BETWEEN $1 AND $2)' : 'NULL'} AS salaries FROM trip_financials WHERE ${live}`, args)
   ]);
   return { from, to, totals: totals.rows[0], daily: daily.rows, trucks: trucks.rows, drivers: drivers.rows, routes: routes.rows, parties: parties.rows, costs: costs.rows[0] };
 }));
@@ -117,7 +117,7 @@ export const exportRoutes = Router();
 const exportPermission = {
   'trip-profit': 'money.view', 'truck-profit': 'money.view', 'driver-performance': 'money.view', 'diesel-usage': 'reports.view', 'delivery-orders': 'money.view', payments: 'money.view',
   'salary-payments': 'salary.view', 'bank-accounts': 'bank.view', 'bank-transactions': 'bank.view', 'bank-loans': 'bank.view', 'loan-installments': 'bank.view',
-  'compliance-reminders': 'ops.view', vehicles: 'ops.view', challans: 'ops.view', workshop: 'ops.view', invoices: 'money.view', 'invoice-lines': 'money.view', 'party-ledger': 'money.view', 'hire-ledger': 'money.view', 'driver-cash': 'cash.view', 'supplier-ledger': 'cash.view', 'supplier-entries': 'cash.view', tolls: 'cash.view'
+  'compliance-reminders': 'ops.view', vehicles: 'ops.view', challans: 'ops.view', workshop: 'ops.view', invoices: 'money.view', 'invoice-lines': 'money.view', 'party-ledger': 'money.view', 'hire-ledger': 'money.view', 'driver-cash': 'cash.view', 'supplier-ledger': 'cash.view', 'supplier-entries': 'cash.view', tolls: 'cash.view', 'credit-notes': 'money.view'
 };
 exportRoutes.get('/:kind', validate(range), handle(async (req, res) => {
   const needed = exportPermission[req.params.kind];
@@ -143,7 +143,7 @@ settingsRoutes.put('/', allow('settings.write'), validate(body({
   pan: z.preprocess((v) => (typeof v === 'string' ? v.trim().toUpperCase() || undefined : v ?? undefined), z.string().regex(/^[A-Z]{5}\d{4}[A-Z]$/, 'PAN should look like AAAAA0000A').optional()),
   state_code: f.stateCode(), invoice_prefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{1,5}$/, 'Up to 5 letters or numbers'), invoice_footer: f.optText(1000), gst_mode: z.enum(['rcm', 'forward', 'none']), gst_rate: z.coerce.number().min(0).max(40),
   sac_code: z.string().trim().regex(/^\d{4,8}$/, '4 to 8 digits'), credit_days: z.coerce.number().int().min(0).max(365), min_kmpl: z.coerce.number().min(0.5).max(20), idle_days: z.coerce.number().int().min(1).max(60), slow_trip_days: z.coerce.number().int().min(1).max(60),
-  goods_name: f.optText(120), lr_terms: f.optText(2000), invoice_start: f.optNumber(1, 9999)
+  goods_name: f.optText(120), lr_terms: f.optText(2000), invoice_start: f.optNumber(1, 9999), insurance_phone: f.optText(40), require_two_step: z.boolean().optional()
 })), handle(async (req) => {
   const { invoice_start: start, goods_name: goods, ...row } = req.body;
   const fy = financialYear(today());
@@ -161,3 +161,5 @@ settingsRoutes.get('/audit', allow('audit.view'), handle(async (req) => (await q
 })));
 settingsRoutes.get('/backups', allow('settings.write'), handle(() => backupStatus()));
 settingsRoutes.post('/backups', allow('settings.write'), handle(() => runBackup(), 201));
+settingsRoutes.post('/backups/key', allow('settings.write'), handle(async () => ({ key: await outsideKey() })));
+settingsRoutes.post('/backups/test', allow('settings.write'), handle(async () => { await outsideTest(); return backupStatus(); }));

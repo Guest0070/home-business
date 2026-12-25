@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -81,7 +82,7 @@ class MainActivity : Activity() {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = "$userAgentString CoalTMS/${BuildConfig.VERSION_NAME}"
+            userAgentString = "$userAgentString CoalTMS/${BuildConfig.VERSION_NAME} share" // the last word tells the screens that this app knows the share message
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
             WebViewCompat.addWebMessageListener(web, "CoalApp", setOf(server)) { _, message, _, mainFrame, _ -> if (mainFrame) message.data?.let(::hear) }
@@ -204,6 +205,7 @@ class MainActivity : Activity() {
                 if (count == 0) NoticeJob.clearWaiting(this)
             }
             "file" -> thread { save(message.optString("name"), message.optString("mime"), message.optString("data")) }
+            "share" -> thread { share(message.optString("name"), message.optString("mime"), message.optString("data"), message.optString("text")) }
             "print" -> print(message.optString("name").ifBlank { getString(R.string.app_name) })
         }
     }
@@ -218,8 +220,27 @@ class MainActivity : Activity() {
         getSystemService(PrintManager::class.java).print(name, web.createPrintDocumentAdapter(name), a4)
     }
 
+    private fun safeName(wanted: String) = wanted.replace(Regex("[^\\w.\\- ()]"), "_").trimStart('.').takeLast(120).ifBlank { "file" }
+
+    /** Opens the phone's own share list, WhatsApp among it. The copy is only for the app that is chosen and goes away after a day. */
+    private fun share(wanted: String, mime: String, data: String, text: String) {
+        val uri = try {
+            val folder = File(cacheDir, "shared").apply { mkdirs(); listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000 }?.forEach { it.delete() } }
+            val file = File(folder, safeName(wanted))
+            file.writeBytes(Base64.decode(data, Base64.DEFAULT))
+            FileProvider.getUriForFile(this, "$packageName.files", file)
+        } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+        runOnUiThread {
+            if (uri == null) { say(getString(R.string.save_failed)); return@runOnUiThread }
+            val send = Intent(Intent.ACTION_SEND).setType(mime.ifBlank { "application/octet-stream" }).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (text.isNotBlank()) send.putExtra(Intent.EXTRA_TEXT, text)
+            send.clipData = ClipData.newRawUri(null, uri) // the list itself may read the file too, to show a preview
+            try { startActivity(Intent.createChooser(send, null)) } catch (_: ActivityNotFoundException) { say(getString(R.string.no_app)) }
+        }
+    }
+
     private fun save(wanted: String, mime: String, data: String) {
-        val name = wanted.replace(Regex("[^\\w.\\- ()]"), "_").trimStart('.').takeLast(120).ifBlank { "file" }
+        val name = safeName(wanted)
         val uri = try {
             val bytes = Base64.decode(data, Base64.DEFAULT)
             if (Build.VERSION.SDK_INT >= 29) {

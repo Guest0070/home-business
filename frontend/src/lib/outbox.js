@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, tokenUser } from './api.js';
+import { today } from './format.js';
 import { sharePending } from './phone.js';
 
 // Driver updates go here first and leave in order, so a trip can be finished with no signal at all.
@@ -27,8 +28,10 @@ const waiting = async (user) => (await store('readonly', (s) => s.getAll())).fil
 async function send(job) {
   if (!job.file) return api.post(job.path, { ...job.body, at: job.at });
   // A phone that cleaned up its storage can lose the picture. Say so, or it would block everything behind it.
-  const data = await job.file.arrayBuffer().catch(() => { throw Object.assign(new Error('The photo could not be read from the phone. Take it again.'), { status: 400 }); });
-  return api.upload(job.path, new File([data], job.fileName, { type: job.file.type, lastModified: Date.parse(job.at) }), job.body);
+  // An expense or a truck check still counts without its picture, so that goes alone.
+  const data = await job.file.arrayBuffer().catch(() => { if (job.body.ref) return null; throw Object.assign(new Error('The photo could not be read from the phone. Take it again.'), { status: 400 }); });
+  if (!data) return api.post(job.path, { ...job.body, at: job.at });
+  return api.upload(job.path, new File([data], job.fileName, { type: job.file.type, lastModified: Date.parse(job.at) }), { ...job.body, at: job.at });
 }
 // No answer, a sleeping server or an ended session: keep it. Anything else is the office saying no.
 // A file that is too big will never get through, whoever says so.
@@ -81,16 +84,18 @@ export function useOutbox(user, { onSent, onRefused }) {
   return { jobs, add, flush };
 }
 
+const indianDay = (at) => new Date(Date.parse(at) + 19800000).toISOString().slice(0, 10);
 /** Shows the trip as the driver left it, before the office has heard. */
 export function withWaiting(data, jobs) {
   if (!data || !jobs.length) return data;
   let current = data.current.map((t) => ({ ...t }));
   let recent = data.recent;
   for (const job of jobs) {
-    const [, id, kind, more] = job.path.match(/^\/me\/trips\/([^/]+)\/(status|halt|photo)(\/end)?$/) || [];
+    const [, id, kind, more] = job.path.match(/^\/me\/trips\/([^/]+)\/(status|halt|photo|check)(\/end)?$/) || [];
     const trip = current.find((t) => t.id === id);
     if (!trip) continue;
     if (kind === 'photo') trip.photos += 1;
+    else if (kind === 'check') { if (indianDay(job.at) === today()) trip.checked_today = true; }
     else if (kind === 'halt') trip.halt = more ? null : { halt_type: job.body.halt_type, started_at: job.at };
     else {
       Object.assign(trip, job.body);

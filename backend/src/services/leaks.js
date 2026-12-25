@@ -13,8 +13,8 @@ export async function loadLeaks(from, to) {
   const [diesel, shortage, losing, idle, bare, twice, unbilled, late, norate, slips, cash, fines] = await Promise.all([
     query(`SELECT t.id, t.lr_number, t.vehicle_no, t.driver_name, t.trip_date, ROUND(t.diesel_litres - r.expected_diesel_litres) AS litres, ROUND((t.diesel_litres - r.expected_diesel_litres) * t.diesel_cost / t.diesel_litres) AS amount
       FROM trip_financials t JOIN routes r ON r.id = t.route_id WHERE ${left} AND t.trip_date BETWEEN $1 AND $2 AND t.diesel_litres > r.expected_diesel_litres * 1.05 AND t.diesel_cost > 0 ORDER BY amount DESC`, args),
-    query(`SELECT t.id, t.lr_number, t.vehicle_no, t.driver_name, t.trip_date, t.shortage_tons AS tons, ROUND(t.shortage_tons * t.rate_per_ton) AS amount FROM trip_financials t
-      WHERE ${left} AND t.trip_date BETWEEN $1 AND $2 AND t.shortage_tons > 0 AND t.rate_per_ton > 0 ORDER BY amount DESC`, args),
+    query(`SELECT t.id, t.lr_number, t.vehicle_no, t.driver_name, t.trip_date, t.shortage_over_tons AS tons, ROUND(t.shortage_over_tons * t.rate_per_ton) AS amount FROM trip_financials t
+      WHERE ${left} AND t.trip_date BETWEEN $1 AND $2 AND t.shortage_over_tons > 0 AND t.rate_per_ton > 0 ORDER BY amount DESC`, args),
     query(`SELECT t.id, t.lr_number, t.vehicle_no, t.driver_name, t.trip_date, -t.profit AS amount FROM trip_financials t WHERE ${left} AND t.trip_date BETWEEN $1 AND $2 AND t.freight > 0 AND t.profit < 0 ORDER BY amount DESC`, args),
     query(`WITH span AS (SELECT $1::date AS a, LEAST($2::date, CURRENT_DATE) AS b),
       own AS (SELECT v.id, v.vehicle_no, GREATEST((SELECT a FROM span), LEAST(v.created_at::date, (SELECT MIN(trip_date) FROM trips WHERE vehicle_id = v.id AND status <> 'cancelled'))) AS since FROM vehicles v WHERE v.ownership = 'own' AND v.is_active),
@@ -41,7 +41,7 @@ export async function loadLeaks(from, to) {
   const days = (x) => `${x} day${Number(x) === 1 ? '' : 's'}`;
   const lines = [
     { key: 'diesel', group: 'lost', title: 'Diesel above what the route needs', rule: 'Litres over the route’s expected litres, at the price paid on that trip. Trips within 5% are left out.', link: '/statistics', rows: diesel.rows.map(tripRow((r) => `${n(r.litres)} litres extra, ${r.driver_name}`)) },
-    { key: 'shortage', group: 'lost', title: 'Coal that did not arrive', rule: 'Short tons at the trip’s freight rate. If the party also charges you for the coal, the loss is bigger.', link: '/reports', rows: shortage.rows.map(tripRow((r) => `${n(r.tons)} t short, ${r.driver_name}`)) },
+    { key: 'shortage', group: 'lost', title: 'Coal that did not arrive', rule: 'Tons short beyond what the party allows, at the trip’s freight rate. If the party also charges you for the coal, the loss is bigger.', link: '/reports', rows: shortage.rows.map(tripRow((r) => `${n(r.tons)} t short, ${r.driver_name}`)) },
     { key: 'losing', group: 'lost', title: 'Trips that cost more than they earned', rule: 'Trips with freight where diesel, toll, bhatta and hire came to more.', link: '/trips', rows: losing.rows.map(tripRow((r) => [r.lr_number, r.driver_name].filter(Boolean).join(', '))) },
     { key: 'fines', group: 'lost', title: 'Challans you paid', rule: 'Paid in these dates and not recovered from the driver.', link: '/challans', rows: fines.rows.map((r) => ({ label: r.vehicle_no, plate: true, detail: `${r.times} challan${r.times === 1 ? '' : 's'}`, amount: r.amount, link: `/trucks/${r.id}` })) },
     { key: 'idle', group: 'lost', title: 'Own trucks standing free', rule: idle.rows[0] ? `Days with no trip and not in the workshop. On a day out, an own truck leaves about ₹${n(idle.rows[0].a_day).toLocaleString('en-IN')} before repairs, if there is a load for it.` : '', link: '/statistics', rows: idle.rows.map((r) => ({ label: r.vehicle_no, plate: true, detail: `free ${days(r.idle)} of ${r.days}`, link: `/trucks/${r.id}` })) },

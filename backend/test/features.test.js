@@ -167,7 +167,7 @@ test('LR and e-way bill: number checked, alert before it ends, no rates on the p
   const t = await trip({ status: 'in_transit', trip_date: today(), goods: 'Steam coal G11' });
   refused(await users.dispatcher.patch(`/trips/${t.id}/eway`, { eway_bill_no: '123' }), 400, /12 digits/);
   ok(await users.dispatcher.patch(`/trips/${t.id}/eway`, { eway_bill_no: '1234 5678 9012', eway_valid_until: day(1) }));
-  const mine = async () => ok(await owner.get('/board/alerts')).find((a) => a.kind === 'eway' && a.link.endsWith(t.id));
+  const mine = async () => ok(await owner.get('/board/alerts')).find((a) => a.kind === 'eway' && a.trip_id === t.id);
   assert.equal((await mine()).severity, 'medium');
   ok(await users.dispatcher.patch(`/trips/${t.id}/eway`, { eway_bill_no: '123456789012', eway_valid_until: today() }));
   assert.equal((await mine()).severity, 'high');

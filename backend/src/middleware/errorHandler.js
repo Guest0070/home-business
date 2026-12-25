@@ -20,6 +20,11 @@ const duplicateMessages = {
   bank_accounts_account_name_key: 'A bank account with that name already exists',
   suppliers_name_key: 'An account with that name already exists',
   supplier_entries_bill_key: 'That bill number is already recorded for this shop',
+  salary_sheets_driver_id_month_key: 'One of these drivers is already paid for that month',
+  tyres_serial_key: 'A tyre with that serial number is already in the list',
+  tyres_wheel_key: 'There is already a tyre on that wheel. Take it off first.',
+  freight_rates_mine_id_factory_id_from_date_key: 'There is already a rate for this route from that date',
+  service_items_name_key: 'That service is already in the plan',
   idx_invoice_lines_leg: 'One of these trips is already on another invoice'
 };
 

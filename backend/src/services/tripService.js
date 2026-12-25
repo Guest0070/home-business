@@ -1,5 +1,7 @@
 import { today } from '../config/env.js';
 import { ApiError } from '../utils/apiError.js';
+import { checkReady, openFault } from './readiness.js';
+import { rateFor } from './rates.js';
 import { recordDriverStatus, syncAssignments } from './driverStatus.js';
 import { releaseCosts } from './tripCosts.js';
 
@@ -67,13 +69,12 @@ async function resolveDriver(client, input, old) {
 }
 
 /** Checks that only matter when a truck is about to move, not when old paperwork is typed in. */
-async function assertCanMove(client, trip, vehicle) {
+async function assertCanMove(client, trip, vehicle, override = {}) {
   // Two people starting the same truck or driver at the same moment: the second one waits here, then sees the clash.
   await client.query('SELECT id FROM vehicles WHERE id = $1 FOR NO KEY UPDATE', [vehicle.id]);
   await client.query('SELECT id FROM drivers WHERE id = $1 FOR NO KEY UPDATE', [trip.driver_id]);
   if (!vehicle.is_active) throw new ApiError(409, `${vehicle.vehicle_no} is archived`);
   if (vehicle.status === 'repair') throw new ApiError(409, `${vehicle.vehicle_no} is in the workshop`);
-  if (vehicle.dispatch_compliance_status === 'blocked') throw new ApiError(409, `${vehicle.vehicle_no} cannot start: ${vehicle.dispatch_compliance_reason}`);
   const clash = (await client.query(
     `SELECT t.lr_number, t.vehicle_id, t.driver_name FROM trips t
      WHERE t.id IS DISTINCT FROM $1 AND t.status IN ('loading', 'in_transit') AND (t.vehicle_id = $2 OR t.driver_id = $3) LIMIT 1`,
@@ -86,7 +87,13 @@ async function assertCanMove(client, trip, vehicle) {
   const driver = (await client.query('SELECT name, status, vacation_from, vacation_to, license_expiry FROM drivers WHERE id = $1', [trip.driver_id])).rows[0];
   if (driver?.status === 'inactive') throw new ApiError(409, `${driver.name} is marked inactive`);
   if (driver?.vacation_from <= today() && driver?.vacation_to >= today()) throw new ApiError(409, `${driver.name} is on leave until ${driver.vacation_to}`);
-  if (driver?.license_expiry && driver.license_expiry < today()) throw new ApiError(409, `${driver.name}'s driving licence expired on ${driver.license_expiry}`);
+  const ready = await checkReady(client, { vehicleId: vehicle.id, driverId: trip.driver_id, mineId: trip.mine_id, factoryId: trip.factory_id, km: trip.distance_km });
+  if (ready.hard.length) throw new ApiError(409, `${vehicle.vehicle_no} cannot start: ${ready.hard.join('. ')}`);
+  if (!ready.stop.length) return null;
+  const why = `${vehicle.vehicle_no} cannot start: ${ready.stop.join('. ')}. The trip should be back by ${ready.until}.`;
+  if (!override.reason) throw new ApiError(409, why, { notReady: ready.stop });
+  if (!override.allowed) throw new ApiError(403, `${why} Only the owner or a manager can allow it.`);
+  return `${override.reason} (${ready.stop.join('; ')})`;
 }
 
 const expenseNumbers = ['diesel_litres', 'diesel_cost', 'driver_allowance', 'toll', 'other_expenses', 'hire_charges'];
@@ -114,7 +121,7 @@ export const getTripRow = async (client, id) => (await client.query('SELECT * FR
  * With `partial`, anything left out keeps its old value (used by Excel updates);
  * otherwise the form is the whole truth and a blank clears the field.
  */
-export async function saveTrip(client, input, userId, { existingId = null, partial = false } = {}) {
+export async function saveTrip(client, input, userId, { existingId = null, partial = false, canApprove = false } = {}) {
   const old = existingId ? (await client.query('SELECT * FROM trips WHERE id = $1 FOR UPDATE', [existingId])).rows[0] : null;
   if (existingId && !old) throw new ApiError(404, 'Trip not found');
   if (old && ['closed', 'cancelled'].includes(old.status)) throw new ApiError(409, `Trip ${old.lr_number || ''} is ${old.status}. Reopen it before changing it.`);
@@ -155,6 +162,9 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
 
   const tripDate = pick('trip_date');
   if (!tripDate) throw new ApiError(400, 'Enter the trip date');
+  const listed = sameRoute ? null : (await rateFor(client, mine?.id, party?.id, tripDate))?.rate;
+  // Someone who cannot see rates moved the trip to another route: the old route's rate must not go along if this one has its own.
+  const rerouted = old && !sameRoute && input.rate_per_ton === undefined ? order?.rate_per_ton ?? listed : null;
   const status = old ? old.status : (input.status || (tripDate < today() ? 'delivered' : 'planned'));
   const row = {
     trip_date: tripDate,
@@ -164,7 +174,7 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
     route_id: route?.id || (sameRoute ? old.route_id : null),
     distance_km: given(input.distance_km) ? input.distance_km : (sameRoute && old.distance_km) || route?.distance_km || null,
     weight_tons: pick('weight_tons'),
-    rate_per_ton: given(input.rate_per_ton) ? input.rate_per_ton : (pick('rate_per_ton') ?? order?.rate_per_ton ?? null),
+    rate_per_ton: given(input.rate_per_ton) ? input.rate_per_ton : (rerouted ?? pick('rate_per_ton') ?? order?.rate_per_ton ?? listed ?? null),
     received_tons: pick('received_tons'),
     return_party_id: returnParty?.id || null, return_party_name: returnParty?.name || null,
     return_from_name: pick('return_from_name'), return_to_name: pick('return_to_name'),
@@ -176,16 +186,20 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
   }
 
   let id = old?.id;
+  const override = { reason: given(input.start_reason) ? String(input.start_reason).trim() : null, allowed: canApprove };
   if (old) {
     const moved = active.includes(status) && (old.vehicle_id !== row.vehicle_id || old.driver_id !== row.driver_id);
-    if (moved) await assertCanMove(client, { ...row, id }, vehicle);
+    if (moved) {
+      const allowed = await assertCanMove(client, { ...row, id }, vehicle, override);
+      if (allowed) Object.assign(row, { start_override: allowed, start_override_by: userId });
+    }
     const keys = Object.keys(row);
     await client.query(`UPDATE trips SET ${keys.map((k, i) => `${k} = $${i + 1}`).join(', ')}, updated_at = NOW() WHERE id = $${keys.length + 1}`, [...Object.values(row), id]);
   } else {
     if (!vehicle.is_active) throw new ApiError(409, `${vehicle.vehicle_no} is archived`);
-    if (active.includes(status)) await assertCanMove(client, row, vehicle);
+    const allowed = active.includes(status) ? await assertCanMove(client, row, vehicle, override) : null;
     const full = {
-      ...row, status, created_by: userId,
+      ...row, status, created_by: userId, start_override: allowed, start_override_by: allowed ? userId : null,
       loaded_at: status === 'in_transit' ? new Date() : null,
       delivered_at: status === 'delivered' ? `${tripDate}T12:00:00` : null
     };
@@ -197,14 +211,20 @@ export async function saveTrip(client, input, userId, { existingId = null, parti
   return { action: old ? 'update' : 'create', trip: await getTripRow(client, id) };
 }
 
-export async function moveTrip(client, id, { status, weight_tons: weight, received_tons: received, reason }, { canApprove = false, at = null } = {}) {
+export async function moveTrip(client, id, { status, weight_tons: weight, received_tons: received, reason, start_reason: startReason }, { canApprove = false, at = null, userId = null } = {}) {
   const trip = (await client.query('SELECT * FROM trips WHERE id = $1 FOR UPDATE', [id])).rows[0];
   if (!trip) throw new ApiError(404, 'Trip not found');
   if (trip.status === status) return getTripRow(client, id);
   if (!nextStatuses[trip.status].includes(status)) throw new ApiError(409, `A ${trip.status.replace('_', ' ')} trip cannot be marked ${status.replace('_', ' ')}`);
   if (['closed', 'cancelled'].includes(trip.status) && !canApprove) throw new ApiError(403, 'Only the owner or a manager can reopen this trip');
   if (active.includes(status) && !active.includes(trip.status)) {
-    await assertCanMove(client, trip, await resolveVehicle(client, { vehicle_id: trip.vehicle_id }));
+    const allowed = await assertCanMove(client, trip, await resolveVehicle(client, { vehicle_id: trip.vehicle_id }), { reason: startReason, allowed: canApprove });
+    if (allowed) await client.query('UPDATE trips SET start_override = $1, start_override_by = $2 WHERE id = $3', [allowed, userId, id]);
+  }
+  // The driver checks his truck at the mine, after the trip was already marked as loading.
+  if (trip.status === 'loading' && status === 'in_transit') {
+    const fault = await openFault(client, trip.vehicle_id);
+    if (fault.length) throw new ApiError(409, `This truck cannot leave: ${fault[0]}.`);
   }
   if (status === 'cancelled') {
     if (!given(reason)) throw new ApiError(400, 'Say why the trip is cancelled');

@@ -5,12 +5,18 @@ const base = import.meta.env.VITE_API_URL
 const tokenKey = 'tms_token';
 let onSignedOut = () => {};
 export const whenSignedOut = (fn) => { onSignedOut = fn; };
+let onMustSet = () => {};
+/** The owner made two-step sign in compulsory while this screen was open. */
+export const whenSetupNeeded = (fn) => { onMustSet = fn; };
 
 export const getToken = () => { try { return localStorage.getItem(tokenKey); } catch { return null; } };
 export const setToken = (token) => { try { if (token) localStorage.setItem(tokenKey, token); else localStorage.removeItem(tokenKey); } catch { /* private window */ } };
 
 /** Whose login the saved token is. Null when it cannot be read. */
-export const tokenUser = () => { try { return JSON.parse(atob(getToken().split('.')[1].replaceAll('-', '+').replaceAll('_', '/'))).id || null; } catch { return null; } };
+const claims = () => { try { return JSON.parse(atob(getToken().split('.')[1].replaceAll('-', '+').replaceAll('_', '/'))); } catch { return {}; } };
+export const tokenUser = () => claims().id || null;
+/** This sign-in's own line in the list of devices. */
+export const tokenSession = () => claims().s || null;
 
 // A save whose answer never came may have reached the office. Pressing Save again within a few minutes
 // sends the same id, so the server answers for the first one instead of making a second payment or trip.
@@ -51,7 +57,8 @@ async function request(path, { method = 'GET', body, form } = {}) {
   error.offline = !ours;
   error.fields = data?.details?.fields || {};
   error.details = data?.details;
-  if (response.status === 401 && ours && token && token === getToken() && path !== '/auth/login') onSignedOut(error.message);
+  if (response.status === 401 && ours && token && token === getToken() && !path.startsWith('/auth/login')) onSignedOut(error.message);
+  if (data?.details?.mustSetTwoStep) onMustSet();
   throw error;
 }
 
@@ -63,7 +70,7 @@ export const api = {
   del: async (path) => (await request(path, { method: 'DELETE' })).json(),
   upload: async (path, file, fields = {}) => {
     const form = new FormData();
-    Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+    Object.entries(fields).forEach(([key, value]) => { if (value !== undefined && value !== null) form.append(key, value); });
     form.append('file', file);
     return (await request(path, { method: 'POST', form })).json();
   },

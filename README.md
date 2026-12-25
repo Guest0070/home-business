@@ -7,13 +7,15 @@ Runs a coal transport business from one place: trucks, drivers, trips, delivery 
 | Area | What you get |
 |---|---|
 | Today | Where every truck is, what is stuck, what is not billed, who owes you |
-| Trips | Planned, loading, on the road, delivered, closed. Loading and delivery slips as photos. Coal shortage against your limit |
+| Tomorrow's plan | Orders, trucks free or due back, and their problems on one page. Put trucks on orders and plan them together |
+| Trips | Planned, loading, on the road, delivered, closed. Loading and delivery slips as photos. A check of papers and licence before a truck starts. Coal shortage against what each party allows |
 | Trucks | Own and hired trucks, papers with expiry warnings, challans, workshop jobs, and a day-by-day chart that shows idle days |
-| Drivers | Trips, leave, salary, and the cash each driver is holding |
-| Lorry receipts | LR in three copies, e-way bill number with a warning before it ends |
+| Upkeep | Tyres by wheel with cost per km, service by kilometres, what drivers report about their trucks, accidents and claims |
+| Drivers | Trips, leave, the cash each driver is holding, expenses from his phone to accept, monthly salary sheet, loans and slips |
+| Papers to send | LR, invoice, statement and salary slip as PDF through the phone's share sheet. An invoice joined with its LRs and slips. E-way bills by the hour they end |
 | Pumps, shops, FASTag | Credit accounts, diesel slips and tolls that find their own trip |
 | Money to save | What is being lost, what is stuck and what looks odd, with the trips behind it |
-| Money | GST invoices, part payments, TDS, account statements, hired truck owners, bank accounts, statement import, loans and EMIs |
+| Money | GST invoices, part payments, TDS, account statements, hired truck owners, bank accounts, statement import, loans and EMIs, credit and debit notes, follow-up calls and promises, freight rates with a diesel rule, a rate for a new route, cash for the next four weeks |
 | Reports | Profit by truck, driver, route and party, and CSV files for Tally or Zoho |
 | Statistics | Changes against the period before, month-by-month charts, days each truck was out, extra diesel, how fast parties pay, time lost on the way |
 | Spreadsheet | Edit many rows like Excel, with undo and history |
@@ -70,9 +72,27 @@ Trips older than three days were marked delivered, because the old app never rec
 
 The exact list is in `backend/src/config/permissions.js`. The server checks it on every request and leaves money fields out of the answer for people who may not see them.
 
+### Two-step sign in
+
+Everyone can turn it on in **Settings**: after the password, a code from an authenticator app. The owner can require it for owner and accounts logins. Ten printed codes help when the phone is lost. If the only owner loses both, run `npm run clear-two-step -- EMAIL` in `backend` on the server.
+
 ## Backups
 
-The server makes one backup a day in `runtime/backups` and keeps 30. The owner can see the list and make one now in **Settings, Backups**. A backup on the same computer does not help if that computer breaks, so copy one to another place every week.
+The server makes one backup a day in `runtime/backups` and keeps 30. The owner can see the list and make one now in **Settings, Backups**. A backup on the same computer does not help if that computer breaks, so set up the copy outside the building:
+
+- **Another disk or a shared folder:** put its path in `BACKUP_COPY_DIR` in `backend/.env`.
+- **Cloud storage:** any S3 kind (Cloudflare R2, Backblaze B2, Amazon S3, Wasabi) with `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_KEY`, `BACKUP_S3_SECRET` and `BACKUP_S3_REGION`. Open the account in the owner's name. Old copies there are not deleted by the app, so set a lifecycle rule.
+
+The copy is encrypted before it leaves. **Settings, Backups** shows its key once you ask: write it on paper and keep it in two places, because without it nobody can open the copies. A copy that fails is shown on Today. Once a month the newest copy is fetched, opened and restored into a spare database to prove that it works. For the full test the database login needs the right to create databases (`ALTER ROLE ... CREATEDB`); without it, the copy is only opened and listed.
+
+To bring the business back on another computer from an outside copy:
+
+```bash
+cd backend
+npm run open-copy -- coal-tms-DATE.enc coal-tms-DATE.dump    # asks for the key
+```
+
+Then restore the `.dump` as below.
 
 To restore into a new, empty database:
 
@@ -106,7 +126,7 @@ To set it up:
 
 1. Put `coal-tms.apk` in the `runtime` folder on the server.
 2. On the phone, open `http://YOUR-SERVER:4000/app.html`, install the app, then press **Connect the app**. **Settings, Phone app** has a button that sends this page on WhatsApp.
-3. Sign in with the usual login. A lost phone: reset that person's password in **Settings, Logins**, and the phone is signed out at once.
+3. Sign in with the usual login. A lost phone: end that device in **Settings**, or reset the person's password in **Settings, Logins**, and the phone is signed out at once.
 
 An office Wi-Fi address such as `192.168.1.20` works only inside the office. Drivers need the tunnel described above, and for addresses on the internet the app accepts only https. It needs Android 7 or newer with an up-to-date Android System WebView.
 
@@ -152,6 +172,11 @@ Things that have gone wrong before, so check them when you change something:
 - **A trip's diesel and toll have one owner.** Slips and FASTag lines reach a trip only through `services/tripCosts.js`. A cost with no trip shows up in the view `other_costs`; every report adds that view.
 - **Motion lives in `frontend/src/motion.jsx` and the last block of `styles.css`.** It shows what changed, takes under half a second (the road truck a little over one), and stays inside the `prefers-reduced-motion` block. Entrances use `backwards`, never `both`, or open menus end up behind the next panel.
 - **Trips keep their own copy of what a truck or D.O. was that day** (`hired_owner`, mine, party). Never read it from today's truck or D.O.
+- **A credit or debit note never changes its invoice.** `invoice_status.balance`, `party_ledger` and the statement all take notes into account, so read the balance from there.
+- **A driver's expense counts only when accepted,** and then it is inside the trip's costs. `driver_cash` takes it out of the trip again and counts it for the man who paid, once.
+- **A paid salary month does not change.** Corrections go into the next month; only the owner can reopen a driver's latest one.
+- **Whether a truck may start is decided in `services/readiness.js`.** Every way of starting a trip goes through `assertCanMove`.
+- **A tyre is in one place at a time,** and every move goes through `modules/upkeep.js` with a meter reading.
 - **Round money with `toPaisa`,** never with plain `Math.round`.
 
 The tests make and delete their own databases, so the user in the address needs the right to create databases. Use a local PostgreSQL, never the real one:

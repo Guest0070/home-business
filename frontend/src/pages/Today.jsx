@@ -1,3 +1,4 @@
+import { CircleGauge, ClipboardCheck, ClipboardList, Clock, FileWarning, HandCoins, HardDriveDownload, IdCard, Landmark, OctagonX, PhoneCall, ReceiptIndianRupee, ShieldAlert, TimerReset, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { date, fullDate, moneyShort, route, since, tons } from '../lib/format.js';
 import { go, useCan, useLoad } from '../lib/hooks.js';
@@ -5,6 +6,8 @@ import { api } from '../lib/api.js';
 import { Button, Empty, Loaded, Page, Panel, Plate, Table, Tag, useFeedback } from '../ui.jsx';
 import { Count, Lorry, useGlide } from '../motion.jsx';
 import { TripForm } from './Trips.jsx';
+import { readable } from './ops.jsx';
+import './fleet-pages.css';
 
 const daysOut = (from, now) => Math.round((new Date(now) - new Date(from)) / 86400000);
 
@@ -32,13 +35,43 @@ function summary(b, company) {
   ].filter(Boolean).join('\n');
 }
 
+/** For each kind of alert: its picture, and the line for a pile of them. */
+const kinds = {
+  halt: [OctagonX, 'trucks have stopped'], paper: [FileWarning, 'papers have expired or end soon'], slow: [Clock, 'trips are taking too long'], order: [ClipboardList, 'delivery orders need trucks'], licence: [IdCard, 'driving licences end soon'], challan: [ShieldAlert, 'challans'],
+  service: [CircleGauge, 'services are due'], eway: [TimerReset, 'e-way bills need extending'], invoice: [ReceiptIndianRupee, 'invoices are late'], emi: [Landmark, 'EMIs are due'], promise: [PhoneCall, 'parties to call'], claim: [HandCoins, 'driver expenses'], check: [ClipboardCheck, 'reports from drivers'], accident: [TriangleAlert, 'accident steps are due'], backup: [HardDriveDownload, 'backup problems']
+};
+/** Many alerts of one kind become one line that opens, so a pile of services cannot hide a truck that has stopped. */
+function pile(alerts) {
+  const out = [];
+  const groups = new Map();
+  for (const a of alerts) {
+    const key = `${a.kind}-${a.severity}`;
+    if (!groups.has(key)) { const g = { key, kind: a.kind, severity: a.severity, list: [] }; groups.set(key, g); out.push(g); }
+    groups.get(key).list.push(a);
+  }
+  return out.flatMap((g) => (g.list.length > 3 ? [g] : g.list.map((a) => ({ ...g, key: `${a.kind}${a.id}`, list: [a] }))));
+}
+const Alert = ({ a, plain }) => { const Icon = kinds[a.kind]?.[0] || TriangleAlert; return <a href={a.link} className={`alert ${a.severity}`}>{!plain && <Icon size={18} aria-hidden />}<div>{a.vehicle_no && <Plate small no={a.vehicle_no} />}<span>{a.title}{a.since ? `, ${since(a.since)}` : ''}</span><small>{readable(a.detail)}</small></div></a>; };
+function Alerts({ alerts }) {
+  const [all, setAll] = useState(false);
+  const lines = pile(alerts);
+  return <>
+    <ul className="alert-list">{lines.slice(0, all ? undefined : 9).map((g) => {
+      if (g.list.length === 1) return <li key={g.key}><Alert a={g.list[0]} /></li>;
+      const [Icon, text] = kinds[g.kind] || [TriangleAlert, 'things to look at'];
+      const trucks = [...new Set(g.list.map((a) => a.vehicle_no).filter(Boolean))];
+      return <li key={g.key}><details className={g.severity}><summary className={`alert ${g.severity}`}><Icon size={18} aria-hidden /><div><span><b>{g.list.length}</b> {text}</span><small>{trucks.length ? `${trucks.slice(0, 3).join(', ')}${trucks.length > 3 ? ` and ${trucks.length - 3} more` : ''}` : `${g.list[0].title} and ${g.list.length - 1} more`}</small></div></summary><ul>{g.list.map((a) => <li key={a.id}><Alert a={a} plain /></li>)}</ul></details></li>;
+    })}</ul>
+    {lines.length > 9 && <div className="more"><Button onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${lines.length - 9} more`}</Button></div>}
+  </>;
+}
+
 export default function Today() {
   const board = useLoad('/board', { every: 60000 });
   const settings = useLoad('/settings');
   const can = useCan();
   const { attempt } = useFeedback();
   const [adding, setAdding] = useState(false);
-  const [all, setAll] = useState(false);
   const lanes = useMemo(() => {
     const trucks = board.data?.trucks || [];
     return {
@@ -52,7 +85,7 @@ export default function Today() {
   return (
     <Page title="Today" note={board.data && fullDate(board.data.date)} actions={<>
       {board.data && <a className="btn btn-plain" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(summary(board.data, settings.data?.company_name))}`}>Send summary on WhatsApp</a>}
-      {can('trips.write') && <Button kind="primary" onClick={() => setAdding(true)}>New trip</Button>}</>}>
+      {can('trips.write') && <a className="btn btn-plain" href="#/plan">Plan tomorrow</a>}{can('trips.write') && <Button kind="primary" onClick={() => setAdding(true)}>New trip</Button>}</>}>
       <Loaded load={board}>{(b) => (
         <div className="stack">
           {b.trucks.length === 0 ? <Panel><Empty action={can('fleet.write') && <a className="btn btn-primary" href="#/trucks">Add trucks</a>}>Add your trucks first. You can type them in or load an Excel file. Then every truck shows up here, sorted by what it is doing.</Empty></Panel> : (
@@ -77,11 +110,10 @@ export default function Today() {
           )}
           <div className="cols cols-2">
             <Panel title="Needs attention" flush note={b.alerts.length ? `${b.alerts.length} open` : undefined}>
-              {b.alerts.length === 0 ? <Empty>Nothing is waiting on you.</Empty> : <ul className="alerts">{b.alerts.slice(0, all ? undefined : 9).map((a) => <li key={`${a.kind}${a.id}`}><a href={a.link} className={a.severity}>{a.vehicle_no && <Plate small no={a.vehicle_no} />}<div>{a.title}{a.since ? `, ${since(a.since)}` : ''}<small>{/^\d{4}-/.test(a.detail) ? date(a.detail) : a.detail}</small></div></a></li>)}</ul>}
-              {b.alerts.length > 9 && <div className="more"><Button onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${b.alerts.length}`}</Button></div>}
+              {b.alerts.length === 0 ? <Empty>Nothing is waiting on you.</Empty> : <Alerts alerts={b.alerts} />}
             </Panel>
             <div className="stack">
-              {b.planned.length > 0 && <Panel title="Planned" flush><Table rows={b.planned} onRow={(t) => go(`/trips/${t.id}`)} columns={[{ key: 'v', label: 'Truck', render: (t) => <Plate small no={t.vehicle_no} /> }, { key: 'r', label: 'Route', render: (t) => <>{route(t.mine_name, t.factory_name)}<small>{t.driver_name}</small></> }, { key: 'd', label: 'Date', render: (t) => date(t.trip_date) }]} /></Panel>}
+              {b.planned.length > 0 && <Panel title="Planned" flush actions={<a href="#/plan">Tomorrow’s plan</a>}><Table rows={b.planned} onRow={(t) => go(`/trips/${t.id}`)} columns={[{ key: 'v', label: 'Truck', render: (t) => <Plate small no={t.vehicle_no} /> }, { key: 'r', label: 'Route', render: (t) => <>{route(t.mine_name, t.factory_name)}<small>{t.driver_name}</small></> }, { key: 'd', label: 'Date', render: (t) => date(t.trip_date) }]} /></Panel>}
               <Panel title="Unloading slips to collect" note="Without the slip the party can hold back payment." flush>
                 <Table rows={b.papersPending} max={8} empty="All slips are in." onRow={(t) => go(`/trips/${t.id}`)} columns={[
                   { key: 'v', label: 'Truck', main: true, render: (t) => <><Plate small no={t.vehicle_no} /> <span className="quiet">{t.driver_name}</span></> }, { key: 'p', label: 'Party', render: (t) => <>{t.factory_name || '–'}<small>{t.lr_number}</small></> }, { key: 'd', label: 'Delivered', render: (t) => date(t.delivered_on || t.trip_date) },

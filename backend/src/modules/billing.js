@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { today } from '../config/env.js';
 import { query, withTransaction } from '../config/db.js';
 import { validate } from '../middleware/validate.js';
 import { postBankEntry, removeBankEntry } from '../services/bankLinks.js';
-import { cancelInvoice, createInvoice, deleteReceipt, recordReceipt, releaseOldPayment } from '../services/billingService.js';
+import { cancelInvoice, createInvoice, createNote, deleteReceipt, recordReceipt, releaseOldPayment } from '../services/billingService.js';
+import { hireStatement, partyStatement } from '../services/paperData.js';
 import { buildReconciliationTemplateWorkbook, importReconciliationWorkbook, previewReconciliationWorkbook } from '../services/reconciliationService.js';
 import { ApiError } from '../utils/apiError.js';
 import { body, f, idParam } from '../utils/fields.js';
@@ -38,30 +38,7 @@ paymentRoutes.get('/ageing', handle(async () => (await query(
     COALESCE(SUM(balance) FILTER (WHERE days_overdue BETWEEN 1 AND 30), 0) AS d30, COALESCE(SUM(balance) FILTER (WHERE days_overdue BETWEEN 31 AND 60), 0) AS d60,
     COALESCE(SUM(balance) FILTER (WHERE days_overdue BETWEEN 61 AND 90), 0) AS d90, COALESCE(SUM(balance) FILTER (WHERE days_overdue > 90), 0) AS older
    FROM invoice_status WHERE status = 'issued' AND balance > 0 GROUP BY factory_id, factory_name ORDER BY total DESC`)).rows));
-paymentRoutes.get('/statement/:id', validate(idParam), handle(async (req) => {
-  const party = (await query('SELECT f.*, l.pending_balance, l.uninvoiced_freight, l.overdue_amount FROM factories f JOIN party_ledger l ON l.factory_id = f.id WHERE f.id = $1', [req.params.id])).rows[0];
-  if (!party) throw new ApiError(404, 'Party not found');
-  const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
-  const from = isDate(req.query.from) ? req.query.from : '1900-01-01';
-  const to = isDate(req.query.to) ? req.query.to : today();
-  const entries = (await query(
-    `SELECT * FROM (
-      SELECT b.trip_date AS date, 'freight' AS kind, CONCAT_WS(' ', b.lr_number, b.vehicle_no, CASE WHEN b.leg = 'return' THEN '(return load)' END) AS detail,
-        ROUND(b.tons, 3) || ' t at ' || b.rate_per_ton AS note, b.amount AS debit, 0::numeric AS credit, 1 AS o FROM billable_legs b WHERE b.factory_id = $1
-      UNION ALL SELECT invoice_date, 'gst', 'GST on ' || invoice_no, NULL, total_amount - taxable_amount, 0, 2 FROM invoices WHERE factory_id = $1 AND status = 'issued' AND total_amount > taxable_amount
-      UNION ALL SELECT payment_date, payment_type, CASE payment_type WHEN 'receipt' THEN 'Payment received' WHEN 'tds' THEN 'TDS deducted' ELSE 'Shortage deducted' END,
-        CONCAT_WS(', ', reference_no, narration), 0, amount, 3 FROM payments WHERE factory_id = $1
-     ) x WHERE date <= $2 ORDER BY date, o, detail`, [party.id, to])).rows;
-  let balance = 0;
-  let opening = 0;
-  const rows = [];
-  for (const e of entries) {
-    balance = Math.round((balance + Number(e.debit) - Number(e.credit)) * 100) / 100;
-    if (e.date < from) opening = balance;
-    else rows.push({ ...e, balance });
-  }
-  return { party, from: from === '1900-01-01' ? null : from, to, opening, closing: balance, entries: rows };
-}));
+paymentRoutes.get('/statement/:id', validate(idParam), handle((req) => partyStatement(req.params.id, req.query)));
 paymentRoutes.get('/reconciliation/template', handle(async (_q, res) => sendWorkbook(res, await buildReconciliationTemplateWorkbook(), 'shortage-template.xlsx')));
 paymentRoutes.post(['/reconciliation/import/preview', '/reconciliation/preview'], allow('billing.write'), excel, handle((req) => previewReconciliationWorkbook(req.file.buffer)));
 paymentRoutes.post('/reconciliation/import', allow('billing.write'), excel, handle((req) => importReconciliationWorkbook(req.file.buffer, req.user.id)));
@@ -84,11 +61,13 @@ invoiceRoutes.get('/unbilled', handle(async (req) => (await query(
 invoiceRoutes.get('/:id', validate(idParam), handle(async (req) => {
   const invoice = (await query('SELECT * FROM invoice_status WHERE id = $1', [req.params.id])).rows[0];
   if (!invoice) throw new ApiError(404, 'Invoice not found');
-  const [lines, payments] = await Promise.all([
+  const [lines, payments, notes, sends] = await Promise.all([
     query('SELECT * FROM invoice_lines WHERE invoice_id = $1 ORDER BY line_no', [invoice.id]),
-    query('SELECT p.payment_date, p.payment_type, p.reference_no, a.amount FROM payment_invoice_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.invoice_id = $1 ORDER BY p.payment_date', [invoice.id])
+    query('SELECT p.payment_date, p.payment_type, p.reference_no, a.amount FROM payment_invoice_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.invoice_id = $1 ORDER BY p.payment_date', [invoice.id]),
+    query('SELECT * FROM credit_notes WHERE invoice_id = $1 ORDER BY created_at', [invoice.id]),
+    query("SELECT s.kind, s.sent_to, s.sent_at, u.name AS sent_by FROM paper_sends s LEFT JOIN users u ON u.id = s.sent_by WHERE s.entity_id = $1 ORDER BY s.sent_at DESC LIMIT 20", [invoice.id])
   ]);
-  return { ...invoice, lines: lines.rows, payments: payments.rows };
+  return { ...invoice, lines: lines.rows, payments: payments.rows, notes_made: notes.rows, sends: sends.rows };
 }));
 invoiceRoutes.post('/', allow('billing.write'), validate(body({
   factory_id: f.uuid(), invoice_date: f.date(), credit_days: f.optNumber(0, 365), gst_mode: z.enum(['rcm', 'forward', 'none']).optional(), gst_rate: f.optNumber(0, 40), notes: f.optText(1000),
@@ -96,21 +75,19 @@ invoiceRoutes.post('/', allow('billing.write'), validate(body({
 })), handle((req) => withTransaction((c) => createInvoice(c, req.body, req.user.id)), 201));
 invoiceRoutes.post('/:id/cancel', allow('billing.write'), validate(idParam), validate(body({ reason: f.text(300, 3) })), handle((req) => withTransaction((c) => cancelInvoice(c, req.params.id, req.body.reason))));
 
+invoiceRoutes.post('/:id/notes', allow('billing.write'), validate(idParam), validate(body({ kind: z.enum(['credit', 'debit']), note_date: f.date(), amount: f.amount(), reason: f.text(300, 3) })),
+  handle((req) => withTransaction((c) => createNote(c, req.params.id, req.body, req.user.id)), 201));
+/** A disputed bill is left out of payment reminders until someone clears it. */
+invoiceRoutes.patch('/:id/dispute', allow('billing.write'), validate(idParam), validate(body({ note: f.optText(300) })), handle(async (req) => {
+  if (!(await query("UPDATE invoices SET dispute_note = $1 WHERE id = $2 AND status = 'issued' RETURNING id", [req.body.note || null, req.params.id])).rows[0]) throw new ApiError(404, 'Invoice not found');
+  return { ok: true };
+}));
+
 // ---------------------------------------------------------------- hired trucks
 export const hireRoutes = Router();
 hireRoutes.use(allow('money.view'));
 hireRoutes.get('/', handle(async () => (await query('SELECT * FROM hire_ledger ORDER BY balance DESC, owner_name')).rows));
-hireRoutes.get('/statement', handle(async (req) => {
-  const owner = String(req.query.owner || '').trim();
-  const [summary, trips, payments] = await Promise.all([
-    query('SELECT * FROM hire_ledger WHERE id = LOWER($1)', [owner]),
-    query(`SELECT id, trip_date, lr_number, vehicle_no, mine_name, factory_name, weight_tons, hire_charges, status FROM trip_financials
-      WHERE ownership = 'market' AND status <> 'cancelled' AND hire_charges > 0 AND LOWER(owner_name) = LOWER($1) ORDER BY trip_date DESC LIMIT 300`, [owner]),
-    query('SELECT p.*, t.lr_number, a.account_name FROM hire_payments p LEFT JOIN trips t ON t.id = p.trip_id LEFT JOIN bank_accounts a ON a.id = p.bank_account_id WHERE LOWER(TRIM(p.owner_name)) = LOWER($1) ORDER BY p.payment_date DESC, p.created_at DESC LIMIT 300', [owner])
-  ]);
-  if (!summary.rows[0]) throw new ApiError(404, 'No hire recorded for that owner');
-  return { ...summary.rows[0], trips: trips.rows, payments: payments.rows };
-}));
+hireRoutes.get('/statement', handle((req) => hireStatement(req.query.owner)));
 hireRoutes.post('/payments', allow('billing.write'), validate(body({
   owner_name: f.text(140, 2), trip_id: f.optUuid(), payment_date: f.date(), kind: z.enum(['payment', 'tds', 'deduction']).default('payment'), amount: f.amount(), mode: z.string().max(40).default('bank'),
   bank_account_id: f.optUuid(), reference_no: f.optText(120), notes: f.optText()

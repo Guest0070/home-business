@@ -76,7 +76,7 @@ async function enrichRows(rows) {
   const [lrTrips, vehicleTrips, existingDeductions] = await Promise.all([
     lrNumbers.length
       ? query(
-        `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton, status, received_tons
+        `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton, status, received_tons, shortage_allow_pct
          FROM trip_financials
          WHERE status <> 'cancelled' AND lr_number = ANY($1::text[])`,
         [lrNumbers]
@@ -84,7 +84,7 @@ async function enrichRows(rows) {
       : Promise.resolve({ rows: [] }),
     vehicleDates.length
       ? query(
-        `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton, status, received_tons
+        `SELECT id, lr_number, trip_date, vehicle_no, vehicle_id, factory_id, factory_name, weight_tons, rate_per_ton, status, received_tons, shortage_allow_pct
          FROM trip_financials
          WHERE status <> 'cancelled' AND (vehicle_no, trip_date) IN (${vehicleDates.map((_, index) => `($${index * 2 + 1}, $${index * 2 + 2}::date)`).join(', ')})`,
         vehicleDates.flatMap((row) => [row.vehicle_no, row.trip_date])
@@ -125,9 +125,10 @@ async function enrichRows(rows) {
     seenComposite.add(composite);
 
     const tripWeight = Number(trip?.weight_tons || 0);
-    const shortageTons = trip && row.factory_weight_tons !== null
-      ? Math.max(tripWeight - row.factory_weight_tons, 0)
-      : 0;
+    // only what is above the party's allowed percentage is deducted
+    const allowed = tripWeight * Number(trip?.shortage_allow_pct || 0) / 100;
+    const arrivedShort = trip && row.factory_weight_tons !== null ? Math.max(tripWeight - row.factory_weight_tons, 0) : 0;
+    const shortageTons = Math.max(Number((arrivedShort - allowed).toFixed(3)), 0);
     const deductionAmount = toPaisa(shortageTons.toFixed(3) * Number(trip?.rate_per_ton || 0));
     const referenceNo = trip ? buildReference(trip, row) : null;
 
@@ -135,7 +136,7 @@ async function enrichRows(rows) {
       row.warnings.push('Factory weight is higher than trip weight, so no shortage deduction will be created');
     }
     if (trip && shortageTons === 0) {
-      row.warnings.push('No shortage detected');
+      row.warnings.push(arrivedShort > 0 ? `${arrivedShort.toFixed(3)} t short, which is within what this party allows` : 'No shortage detected');
     }
     if (trip?.status === 'closed' && Number(trip.received_tons ?? -1) !== row.factory_weight_tons) {
       row.errors.push('This trip is closed with a different received weight. Reopen it first.');

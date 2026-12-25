@@ -1,5 +1,44 @@
 # Changes
 
+## 2.3.0 (25 December 2026)
+
+**Every day**
+- **Tomorrow's plan.** Orders with tons left on one side, trucks free or due back on the other. Put trucks on orders, plan them together, and print or send the list to the mine.
+- **Trucks needed each day** on every open order, against what it really got in the last three days. Orders falling behind come first.
+- **Ready check.** A truck cannot start when insurance, fitness, permit, PUC or the driver's licence ends before it should be back. The owner or a manager can allow it with a reason, which stays on the trip.
+- **E-way bills** on one page by the time they end, with the hours in which they can be extended. Phone notices come at 4 pm and 10 pm on the last day.
+
+**Papers**
+- **Send** button on LR, invoice, statement and notes: a PDF through the phone's share sheet, or WhatsApp Web on a computer. The app remembers when each was sent, by whom and to whom. An LR never shows a rate.
+- **Invoice with slips** in one file, naming every trip whose slip is missing.
+- **Credit and debit notes** correct a bill without cancelling it. Show the layout to your CA before you use them.
+
+**Money**
+- **Follow-up** calls: who is late, what they promised, when to call next. Broken promises come first. A bill in dispute is left out of reminders.
+- **Next four weeks:** money expected and to be paid, with guesses marked as guesses.
+- **Freight rates** by mine and party with a start date and a diesel rule. Old trips keep their rate.
+- **Rate for a new route,** worked out from your own averages and compared later with real trips.
+- **Allowed shortage** for each party. Only what is above it counts as lost or is deducted.
+
+**Drivers**
+- Expenses with a photo from the driver's phone, also without signal. They count once the office accepts them.
+- **Monthly salary sheet** with leave, loans, cash he holds and extras, paid in one go. Each driver sees his slip.
+- A truck check in pictures. Bad brakes or tyres stop the trip until the office answers.
+- An accident help page that works without signal.
+
+**Trucks**
+- **Tyre register** by wheel, with kilometres, depth, retreading and cost per kilometre by brand.
+- **Service by kilometres** from meter readings.
+- **Accident register** with the next step and its date.
+
+**Safety**
+- **Two-step sign in,** a list of signed-in devices, and printed codes for a lost phone.
+- **An encrypted backup copy outside the building,** tested by a restore each month.
+
+**Not in this version:** live map (needs API access from the GPS company) and reading weights from slip photos (needs a paid reading service and real sample slips).
+
+After the update, trucks whose insurance or fitness has ended in the app can no longer start without a reason. Correct those dates first.
+
 ## 2.2.0 (24 December 2026)
 
 **Motion**

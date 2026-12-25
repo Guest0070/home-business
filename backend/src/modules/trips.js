@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { query, withTransaction } from '../config/db.js';
 import { can, redact } from '../config/permissions.js';
 import { validate } from '../middleware/validate.js';
+import { checkReady } from '../services/readiness.js';
 import { releaseCosts } from '../services/tripCosts.js';
 import { getTripRow, moveTrip, saveExpenses, saveTrip } from '../services/tripService.js';
 import { sendTripExport, buildTripTemplateWorkbook, importTripsFromWorkbook, previewTripWorkbook } from '../services/tripExcelService.js';
+import { lrData } from '../services/paperData.js';
 import { ApiError } from '../utils/apiError.js';
 import { body, f, idParam } from '../utils/fields.js';
 import { allow, handle } from '../utils/handler.js';
@@ -27,7 +29,7 @@ const tripShape = {
   trip_date: f.date(), lr_number: text(80), vehicle_id: f.uuid(), driver_id: ref(), driver_name: text(120),
   delivery_order_id: ref(), mine_id: ref(), factory_id: ref(), distance_km: positive(), weight_tons: positive(), rate_per_ton: money(),
   received_tons: money(), return_party_id: ref(), return_party_name: text(160), return_from_name: text(160), return_to_name: text(160),
-  return_weight_tons: positive(), return_rate_per_ton: money(), return_notes: text(2000), notes: text(2000), goods: text(120), eway_bill_no: z.union([z.null(), z.string().transform((v) => v.replace(/\s/g, '')).pipe(z.string().regex(/^(\d{12})?$/, 'An e-way bill number has 12 digits'))]).optional(), eway_valid_until: z.preprocess((v) => (v === '' ? null : v), z.union([z.null(), f.date()]).optional()), expense: expense.optional(), updated_at: z.string().max(40).optional()
+  return_weight_tons: positive(), return_rate_per_ton: money(), return_notes: text(2000), notes: text(2000), goods: text(120), eway_bill_no: z.union([z.null(), z.string().transform((v) => v.replace(/\s/g, '')).pipe(z.string().regex(/^(\d{12})?$/, 'An e-way bill number has 12 digits'))]).optional(), eway_valid_until: z.preprocess((v) => (v === '' ? null : v), z.union([z.null(), f.date()]).optional()), expense: expense.optional(), start_reason: f.optText(300), updated_at: z.string().max(40).optional()
 };
 
 /** A dispatcher cannot see rates, so a rate or hire they send is ignored rather than wiping the real one. */
@@ -80,9 +82,26 @@ router.post('/import/preview', allow('money.view'), allow('trips.write'), excel,
 router.post('/import', allow('money.view'), allow('trips.write'), excel, handle((req) => importTripsFromWorkbook(req.file.buffer, req.user.id)));
 
 router.post('/', allow('trips.write'), validate(body({ ...tripShape, status: tripStatus.exclude(['closed', 'cancelled']).optional() })), handle(async (req) => {
-  const saved = await withTransaction((client) => saveTrip(client, withoutHiddenMoney(req.user, req.body), req.user.id));
+  const saved = await withTransaction((client) => saveTrip(client, withoutHiddenMoney(req.user, req.body), req.user.id, { canApprove: can(req.user, 'trips.approve') }));
   return redact(req.user, saved.trip);
 }, 201));
+
+/** What stands against sending this truck and driver, shown while the form is being filled. */
+router.get('/ready', validate(z.object({
+  body: z.any().optional(), params: z.any().optional(),
+  query: z.object({ vehicle_id: f.uuid(), driver_id: f.optUuid(), mine_id: f.optUuid(), factory_id: f.optUuid(), order_id: f.optUuid(), km: f.optNumber(), tons: f.optNumber() })
+})), handle(async (req) => {
+  const q = req.query;
+  const order = q.order_id ? (await query('SELECT mine_id, factory_id FROM delivery_orders WHERE id = $1', [q.order_id])).rows[0] : null;
+  return checkReady({ query }, { vehicleId: q.vehicle_id, driverId: q.driver_id, mineId: order?.mine_id || q.mine_id, factoryId: order?.factory_id || q.factory_id, km: q.km, tons: q.tons });
+}));
+
+/** Moving trucks by the hour their e-way bill ends. A bill ends at midnight of its last day. */
+router.get('/eway', handle(async () => (await query(
+  `SELECT t.id, t.lr_number, t.trip_date, t.status, t.vehicle_no, t.driver_name, t.driver_phone, t.mine_name, t.factory_name, t.distance_km, t.eway_bill_no, t.eway_valid_until,
+     (t.eway_valid_until + 1)::timestamptz AS ends_at, (t.eway_valid_until + 1)::timestamptz - INTERVAL '8 hours' AS extend_from, (t.eway_valid_until + 1)::timestamptz + INTERVAL '8 hours' AS extend_until,
+     (SELECT h.location FROM trip_halt_logs h WHERE h.trip_id = t.id AND h.ended_at IS NULL LIMIT 1) AS stopped_at
+   FROM trip_financials t WHERE t.status IN ('loading', 'in_transit') ORDER BY t.eway_valid_until NULLS FIRST, t.trip_date`)).rows));
 
 router.get('/:id', validate(idParam), handle(async (req) => {
   const trip = (await query('SELECT * FROM trip_financials WHERE id = $1', [req.params.id])).rows[0];
@@ -102,18 +121,18 @@ router.get('/:id', validate(idParam), handle(async (req) => {
 }));
 
 router.put('/:id', allow('trips.write'), validate(idParam), validate(body(tripShape)), handle(async (req) => {
-  const saved = await withTransaction((client) => saveTrip(client, withoutHiddenMoney(req.user, req.body), req.user.id, { existingId: req.params.id }));
+  const saved = await withTransaction((client) => saveTrip(client, withoutHiddenMoney(req.user, req.body), req.user.id, { existingId: req.params.id, canApprove: can(req.user, 'trips.approve') }));
   return redact(req.user, saved.trip);
 }));
 
 router.post('/:id/status', allow('trips.write'), validate(idParam), validate(body({
-  status: tripStatus, weight_tons: positive(), received_tons: money(), reason: f.optText(300)
+  status: tripStatus, weight_tons: positive(), received_tons: money(), reason: f.optText(300), start_reason: f.optText(300)
 })), handle(async (req) => {
   if (req.body.status === 'cancelled' && !can(req.user, 'trips.approve')) {
     const row = (await query('SELECT status FROM trips WHERE id = $1', [req.params.id])).rows[0];
     if (row && !['planned', 'loading'].includes(row.status)) throw new ApiError(403, 'Only the owner or a manager can cancel a trip that has left');
   }
-  return redact(req.user, await withTransaction((client) => moveTrip(client, req.params.id, req.body, { canApprove: can(req.user, 'trips.approve') })));
+  return redact(req.user, await withTransaction((client) => moveTrip(client, req.params.id, req.body, { canApprove: can(req.user, 'trips.approve'), userId: req.user.id })));
 }));
 
 router.patch('/:id/costs', allow('trips.write', 'cash.write'), validate(idParam), validate(body(expense.shape)), handle(async (req) => withTransaction(async (client) => {
@@ -123,16 +142,11 @@ router.patch('/:id/costs', allow('trips.write', 'cash.write'), validate(idParam)
 })));
 
 /** The bilty that travels with the load. Everything GST asks a transporter to put on it, and no rates. */
-router.get('/:id/lr', validate(idParam), handle(async (req) => {
-  const trip = (await query(`SELECT t.id, t.lr_number, t.trip_date, t.status, t.vehicle_no, t.driver_name, t.driver_phone, t.mine_name, t.factory_name, t.weight_tons, t.do_number, t.eway_bill_no, t.eway_valid_until, t.distance_km, t.loaded_at,
-      COALESCE(NULLIF(t.goods, ''), s.goods_name) AS goods, d.license_no, m.location AS mine_location, p.address AS party_address, p.gstin AS party_gstin, p.phone AS party_phone, p.state_code AS party_state
-    FROM trip_financials t CROSS JOIN company_settings s LEFT JOIN drivers d ON d.id = t.driver_id LEFT JOIN mines m ON m.id = t.mine_id LEFT JOIN factories p ON p.id = t.factory_id WHERE t.id = $1`, [req.params.id])).rows[0];
-  if (!trip) throw new ApiError(404, 'Trip not found');
-  const company = (await query('SELECT company_name, address, phone, email, gstin, pan, gst_mode, lr_terms FROM company_settings')).rows[0];
-  return { trip, company };
-}));
+router.get('/:id/lr', validate(idParam), handle((req) => lrData(req.params.id)));
 
 router.patch('/:id/eway', allow('trips.write'), validate(idParam), validate(body({ eway_bill_no: tripShape.eway_bill_no, eway_valid_until: tripShape.eway_valid_until })), handle(async (req) => {
+  const trip = (await query('SELECT trip_date FROM trips WHERE id = $1', [req.params.id])).rows[0];
+  if (trip && req.body.eway_valid_until && req.body.eway_valid_until < trip.trip_date) throw new ApiError(400, 'The e-way bill cannot end before the trip began');
   const row = (await query('UPDATE trips SET eway_bill_no = $1, eway_valid_until = $2, updated_at = NOW() WHERE id = $3 RETURNING id', [req.body.eway_bill_no || null, req.body.eway_valid_until || null, req.params.id])).rows[0];
   if (!row) throw new ApiError(404, 'Trip not found');
   return { ok: true };
@@ -156,7 +170,7 @@ router.delete('/:id', allow('trips.approve'), validate(idParam), handle(async (r
   const linked = await client.query(
     `SELECT 1 WHERE EXISTS (SELECT 1 FROM invoice_lines WHERE trip_id = $1) OR EXISTS (SELECT 1 FROM payments WHERE trip_id = $1)
       OR EXISTS (SELECT 1 FROM payment_trip_allocations WHERE trip_id = $1) OR EXISTS (SELECT 1 FROM driver_advances WHERE trip_id = $1)
-      OR EXISTS (SELECT 1 FROM hire_payments WHERE trip_id = $1)`, [trip.id]);
+      OR EXISTS (SELECT 1 FROM hire_payments WHERE trip_id = $1) OR EXISTS (SELECT 1 FROM expense_claims WHERE trip_id = $1 AND status <> 'refused')`, [trip.id]);
   if (linked.rows[0]) throw new ApiError(409, 'Money is recorded against this trip, so it stays as cancelled');
   if (trip.status === 'planned') await releaseCosts(client, trip.id);
   await client.query("DELETE FROM attachments WHERE entity_type = 'trip' AND entity_id = $1", [trip.id]);

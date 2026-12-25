@@ -181,7 +181,7 @@ test('a truck with an expired PUC cannot start, and a renewal clears it', async 
   assert.equal(ok(await owner.get(`/compliance?vehicleId=${v}`)).length, 1, 'the old paper is retired');
   ok(await owner.put(`/drivers/${d}`, { name: 'Mohan Sahu', license_expiry: day(-3) }));
   ok(await move(t.id, 'planned'));
-  refused(await move(t.id, 'loading'), 409, /licence expired/);
+  refused(await move(t.id, 'loading'), 409, /licence ended/);
   const pdf = await owner.get('/compliance/expiry-pdf');
   assert.equal(pdf.body.subarray(0, 5).toString(), '%PDF-');
 });

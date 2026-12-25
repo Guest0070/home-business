@@ -1,14 +1,17 @@
 // Fills an EMPTY database with made-up trucks, trips and bills so you can try the app.
 import '../src/config/env.js';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import bcrypt from 'bcryptjs';
 import { today } from '../src/config/env.js';
 import { pool, query, withTransaction } from '../src/config/db.js';
 import { migrate } from '../src/config/migrate.js';
 import { insertRow } from '../src/modules/fleet.js';
-import { createInvoice, recordReceipt } from '../src/services/billingService.js';
+import { wheelsOf } from '../src/modules/upkeep.js';
+import { createInvoice, createNote, recordReceipt } from '../src/services/billingService.js';
 import { recordDriverStatus } from '../src/services/driverStatus.js';
 import { moveTrip, saveTrip } from '../src/services/tripService.js';
+import { toPaisa } from '../src/utils/money.js';
 
 let seed = 20261223;
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -172,6 +175,130 @@ try {
     await c.query("UPDATE company_settings SET lr_terms = 'Goods are carried at the owner''s risk. Report any shortage on the day of unloading.'");
     const busy = (await c.query("SELECT driver_id FROM trips WHERE status = 'in_transit' LIMIT 1")).rows[0];
     if (busy) await user('Demo Driver', null, 'driver', { phone: '9000000999', driver_id: busy.driver_id });
+    // ---- version 2.3. Everything below only adds to what is above, so the figures of the older screens stay as they were.
+    const rows = async (sql, args = []) => (await c.query(sql, args)).rows;
+    const at = (offset, time = '10:00') => new Date(`${day(offset)}T${time}:00+05:30`);
+    await c.query("UPDATE company_settings SET insurance_phone = '9000000500'");
+    for (const [i, pct] of [[0, 0.5], [1, 1], [2, 0.25]]) await c.query('UPDATE factories SET shortage_allow_pct = $1 WHERE id = $2', [pct, parties[i].id]);
+    await c.query('UPDATE mines SET closed_weekday = 0 WHERE id = $1', [mines[2].id]);
+    for (const [i, t] of trucks.entries()) { t.wheels = [12, 12, 14, 12, 10][i % 5]; await c.query('UPDATE vehicles SET wheels = $1 WHERE id = $2', [t.wheels, t.id]); }
+
+    for (const m of mines) for (const [i, p] of parties.entries()) {
+      if (m === mines[3] && i > 1) continue; // two routes without a rate, so the list shows what is missing
+      const km = Number((await rows('SELECT distance_km FROM routes WHERE mine_id = $1 AND factory_id = $2', [m.id, p.id]))[0].distance_km);
+      const rate = Math.round(420 + km * 3.4);
+      await insertRow(c, 'freight_rates', { mine_id: m.id, factory_id: p.id, from_date: day(-240), rate: Math.round(rate * 0.95), created_by: owner.id });
+      await insertRow(c, 'freight_rates', { mine_id: m.id, factory_id: p.id, from_date: day(-60), rate, created_by: owner.id, ...(m === mines[0] && i === 1 ? { base_diesel: 92, diesel_share: 40, notes: 'As per contract: 40% of freight moves with diesel' } : {}) });
+    }
+    for (const [back, price] of [[60, 92], [41, 92.6], [22, 93.4], [9, 94.2]]) await insertRow(c, 'diesel_prices', { price_on: day(-back), price, created_by: owner.id });
+    for (const [i, tons, days, target] of [[0, 1450, 9, 8], [1, 1100, 13, 12]]) await insertRow(c, 'delivery_orders', { do_number: `DO-${1047 + i}`, issue_date: day(-5), mine_id: mines[i * 2].id, factory_id: parties[i].id, total_tons: tons, rate_per_ton: null, dispatch_target_date: day(target), valid_until: day(days), priority: i ? 'normal' : 'urgent' });
+
+    // payments were typed in on the day they came, not all today, or every promise would look kept
+    await c.query("UPDATE payments SET created_at = LEAST(payment_date::timestamp + INTERVAL '17 hours', NOW())");
+    const late = await rows(`SELECT s.factory_id AS id, SUM(s.balance) AS due FROM invoice_status s WHERE s.balance > 0 AND s.status = 'issued' GROUP BY s.factory_id
+      ORDER BY EXISTS (SELECT 1 FROM payments p WHERE p.factory_id = s.factory_id AND p.payment_date >= $1::date), due DESC`, [day(-7)]);
+    const note = (who, back, text, extra) => who && insertRow(c, 'party_followups', { factory_id: who.id, note: text, created_by: owner.id, created_at: at(-back, '16:30'), ...extra });
+    await note(late[0], 19, 'Accounts head on leave, call again next week', { next_on: day(-12) });
+    if (late[0]) await note(late[0], 7, 'Mr Verma will release half this week', { promised_amount: Math.max(Math.round(late[0].due * 0.4 / 10000) * 10000, 10000), promised_on: day(-2), next_on: day(-2) });
+    if (late[1]) await note(late[1], 4, 'Cheque is signed, bank transfer today', { promised_amount: Math.max(Math.round(late[1].due * 0.3 / 10000) * 10000, 10000), promised_on: today(), next_on: today() });
+    await note(late[2], 3, 'Wants the unloading slips of last month first', { next_on: day(2) });
+    const open = await rows("SELECT id, taxable_amount, factory_id FROM invoice_status WHERE status = 'issued' AND paid_amount = 0 AND invoice_date <= $1 ORDER BY invoice_date DESC, seq DESC", [day(-3)]);
+    if (open[0]) await createNote(c, open[0].id, { kind: 'credit', note_date: day(-2), amount: 4850, reason: 'Shortage agreed after billing' }, owner.id);
+    if (open.length > 2) await c.query("UPDATE invoices SET dispute_note = 'Party says one trip was billed at the old rate' WHERE id = $1", [open.at(-1).id]);
+
+    // What drivers typed on the road. The accepted ones are already inside the costs of their trips.
+    const claim = (t, kind, amount, extra = {}) => insertRow(c, 'expense_claims', { driver_id: t.driver_id, trip_id: t.id, kind, amount, client_ref: randomUUID(), ...extra });
+    const going = await rows("SELECT t.id, t.driver_id, t.vehicle_id, t.trip_date, t.eway_valid_until FROM trips t WHERE t.status = 'in_transit' AND t.hired_owner IS NULL ORDER BY t.driver_id = $1 DESC, t.lr_number", [busy?.driver_id || null]);
+    for (const [i, [kind, amount, notes, litres]] of [['toll', 340, 'FASTag did not work'], ['repair', 850, 'Puncture near Bilaspur'], ['diesel', 2826, null, 30], ['food', 220, null]].entries()) {
+      if (!going.length) break;
+      const made = await claim(going[i % going.length], kind, amount, { notes, litres, spent_at: new Date(Date.now() - (i + 1) * 2700e3) });
+      const photo = { toll: 'toll', repair: 'puncture', diesel: 'diesel' }[kind];
+      if (!photo) continue;
+      const data = await readFile(new URL(`./demo-photos/${photo}.jpg`, import.meta.url));
+      await insertRow(c, 'attachments', { entity_type: 'claim', entity_id: made.id, label: 'Bill', file_name: `${photo}.jpg`, mime_type: 'image/jpeg', size_bytes: data.length, data });
+    }
+    const spent = await rows(`SELECT t.id, t.driver_id, t.trip_date, e.other_expenses FROM trips t JOIN expenses e ON e.trip_id = t.id WHERE t.status = 'delivered' AND t.hired_owner IS NULL AND e.other_expenses > 0
+      ORDER BY EXISTS (SELECT 1 FROM driver_advances a WHERE a.trip_id = t.id) DESC, t.lr_number DESC LIMIT 4`);
+    for (const [i, t] of spent.entries()) {
+      const when = at(Math.round((new Date(t.trip_date) - new Date(today())) / 86400000), '18:20');
+      await claim(t, ['loading', 'repair', 'police', 'loading'][i], t.other_expenses, { spent_at: when, created_at: when, status: 'accepted', decided_by: owner.id, decided_at: new Date(when.getTime() + 15 * 3600e3) });
+    }
+    if (spent[0]) await claim(spent[0], 'food', 1800, { spent_at: at(-4, '20:00'), created_at: at(-4, '20:00'), status: 'refused', reason: 'Food is part of the bhatta', decided_by: owner.id, decided_at: at(-3) });
+
+    // Two closed months of salary and one loan
+    const first = (n) => { const d = new Date(`${today().slice(0, 7)}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); };
+    const loanTo = drivers[2];
+    await insertRow(c, 'driver_loans', { driver_id: loanTo.id, given_on: first(-3), amount: 20000, monthly_cut: 2500, notes: 'Sister’s wedding', created_by: owner.id });
+    for (const n of [-2, -1]) {
+      const month = first(n); const group = randomUUID();
+      const paidOn = [`${first(n + 1).slice(0, 7)}-05`, today()].sort()[0];
+      const label = new Date(`${month}T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+      const monthDays = Math.round((new Date(first(n + 1)) - new Date(month)) / 86400000);
+      for (const [i, d] of drivers.entries()) {
+        const salary = Number(d.salary); const leave = i % 9 === 4 ? 3 : 0; const bonus = n === -1 && i === 6 ? 1000 : 0;
+        const line = { salary, leave_days: leave, leave_cut: Math.round(salary / monthDays * leave), extra: bonus, extra_note: bonus ? 'Festival bonus' : null, loan_cut: d === loanTo ? 2500 : 0 };
+        const net = salary - line.leave_cut + bonus - line.loan_cut;
+        const sheet = await insertRow(c, 'salary_sheets', { driver_id: d.id, month, ...line, net, group_id: group, paid_on: paidOn, created_by: owner.id });
+        await insertRow(c, 'driver_salary_payments', { driver_id: d.id, payment_date: paidOn, amount: net, narration: `Salary ${label} ${d.name}`, sheet_id: sheet.id, created_by: owner.id });
+      }
+    }
+
+    // Meters, services and tyres. The meter runs a little under twice the loaded distance, because the way back counts too.
+    const own = trucks.filter((t) => t.ownership === 'own');
+    const driven = new Map(own.map((t) => [t.id, []]));
+    for (const r of await rows("SELECT vehicle_id, trip_date, distance_km FROM trips WHERE status IN ('in_transit', 'delivered', 'closed') AND distance_km > 0")) driven.get(r.vehicle_id)?.push(r);
+    for (const t of own) t.meter = between(60, 380) * 1000;
+    const kmAt = (t, date) => t.meter + Math.round(driven.get(t.id).filter((r) => r.trip_date <= date).reduce((s, r) => s + Number(r.distance_km) * 1.9, 0));
+    const plan = await rows('SELECT id, name FROM service_items ORDER BY name');
+    for (const [i, t] of own.entries()) {
+      for (const back of [58, 31, i % 6 + 2]) await insertRow(c, 'odometer_readings', { vehicle_id: t.id, read_on: day(-back), km: kmAt(t, day(-back)), source: i % 3 ? 'driver' : 'office', created_by: owner.id });
+      if (i > 17) continue; // the last few have no service written down yet
+      for (const item of plan) {
+        const back = { 'Engine oil and filter': i === 3 ? 372 : 40 + i * 9, 'Diesel filter': 40 + i * 9, 'Air filter': 60 + i * 8, Greasing: i === 5 ? 37 : i === 8 ? 26 : 3 + i, 'Brake check': i === 11 ? 86 : 10 + i * 4 }[item.name] ?? 20;
+        await insertRow(c, 'service_done', { vehicle_id: t.id, item_id: item.id, done_on: day(-back), km: kmAt(t, day(-back)), created_by: owner.id });
+      }
+    }
+    let serial = 48210;
+    const brandPrices = { MRF: 24800, Apollo: 23500, 'JK Tyre': 22100, CEAT: 21900 };
+    const tyre = (brand, bought, extra) => insertRow(c, 'tyres', { serial_no: `${brand.slice(0, 2).toUpperCase()}${serial += between(3, 40)}`, brand, size: '10.00 R20', bought_on: day(-bought), price: brandPrices[brand], created_by: owner.id, ...extra });
+    const event = (t, kind, back, extra) => insertRow(c, 'tyre_events', { tyre_id: t.id, kind, happened_on: day(-back), created_by: owner.id, ...extra });
+    for (const [n, t] of [own[0], own[1], own[2], own[4]].entries()) for (const [i, position] of wheelsOf(t.wheels).entries()) {
+      const back = position.startsWith('S') ? 90 : 60 + n * 70 + Math.floor(i / 4) * 35;
+      const brand = Object.keys(brandPrices)[(n + Math.floor(i / 4)) % 4];
+      const depth = Number(Math.max(16 - back / 26 - rnd() * 2, n === 3 && i === 5 ? 0 : 3.4).toFixed(1));
+      const made = await tyre(brand, back + 4, { place: 'truck', vehicle_id: t.id, position, fitted_on: day(-back), fitted_km: kmAt(t, day(-back)), last_depth: n === 3 && i === 5 ? 1.8 : depth, last_pressure: n === 1 && i === 2 ? 88 : between(112, 122), checked_on: day(-6) });
+      await event(made, 'fit', back, { vehicle_id: t.id, position, km: made.fitted_km });
+      await event(made, 'check', 6, { vehicle_id: t.id, position, depth: made.last_depth, pressure: made.last_pressure });
+    }
+    for (let i = 0; i < 5; i += 1) await tyre(i < 3 ? 'MRF' : 'Apollo', 6);
+    for (const [i, [place, end, from, to, notes]] of [['store', 'remove', 210, 25, 'Kept as a spare'], ['store', 'remove', 260, 70, null], ['retread', 'retread', 300, 11, 'Sent to Raipur Tyre House'], ['scrap', 'burst', 280, 33, 'Burst near Korba'], ['scrap', 'scrap', 380, 48, 'Side wall cut']].entries()) {
+      const t = own[6 + i]; const position = ['2LO', '3RI', '2RI', '1L', '3LO'][i]; const a = kmAt(t, day(-from)); const b = kmAt(t, day(-to));
+      const again = i === 1; // came back from retreading and waits in the store
+      const made = await tyre(['CEAT', 'MRF', 'Apollo', 'JK Tyre', 'CEAT'][i], from + 5, { place, run_km: b - a, retreads: again ? 1 : 0, retread_cost: again ? 6200 : 0, last_depth: again ? 13 : 4, checked_on: day(-to), notes });
+      await event(made, 'fit', from, { vehicle_id: t.id, position, km: a });
+      await event(made, end, to, { vehicle_id: t.id, position, km: b, ran_km: b - a, notes });
+      if (again) { await event(made, 'retread', 66, {}); await event(made, 'back', 52, { amount: 6200 }); }
+    }
+
+    // What drivers say about their trucks, and two accidents
+    const [resting] = await rows("SELECT id, last_driver_id FROM vehicle_overview WHERE ownership = 'own' AND status = 'available' AND current_trip_id IS NULL AND dispatch_compliance_status <> 'blocked' ORDER BY vehicle_no LIMIT 1");
+    const check = (extra) => insertRow(c, 'truck_checks', { client_ref: randomUUID(), ...extra });
+    if (resting) await check({ vehicle_id: resting.id, driver_id: resting.last_driver_id, checked_at: new Date(Date.now() - 5 * 3600e3), faults: ['brakes'], notes: 'Pulls to the left when braking', status: 'open' });
+    await check({ vehicle_id: own[2].id, driver_id: drivers[2].id, checked_at: at(-8, '06:40'), faults: ['lights'], notes: 'Left head lamp off', status: 'done', answer: 'Bulb changed at Sharma Motors', answered_by: owner.id, answered_at: at(-8, '09:10') });
+    await check({ vehicle_id: own[2].id, driver_id: drivers[2].id, checked_at: at(-31, '06:15'), faults: ['lights', 'mirrors'], status: 'done', answer: 'Wiring repaired', answered_by: owner.id, answered_at: at(-30) });
+    for (const t of going.slice(1, 5)) await check({ vehicle_id: t.vehicle_id, driver_id: t.driver_id, trip_id: t.id, checked_at: new Date(Math.min(at(0, '06:10').getTime(), Date.now() - 600e3)) });
+    await insertRow(c, 'accidents', { vehicle_id: own[9].id, driver_id: drivers[9].id, happened_on: day(-6), place: 'Pali turn, Korba road', what_happened: 'Car came from the wrong side. Front bumper and radiator damaged.', injured: false, police_ref: 'Pali PS, GD 114', claim_no: 'DEMO-CL-2291', damage_cost: 86000, next_step: 'Surveyor visits the workshop', next_on: day(1), created_by: owner.id });
+    await insertRow(c, 'accidents', { vehicle_id: own[14].id, driver_id: drivers[14].id, happened_on: day(-120), place: 'Dipka mine gate', what_happened: 'Reversed into the gate post while waiting to load.', damage_cost: 32000, claim_no: 'DEMO-CL-1874', claim_received: 24500, status: 'closed', created_by: owner.id });
+
+    // One bill that ends tomorrow and one nobody has typed in yet. One that ends today is already there.
+    const papersOf = going.filter((t) => t.eway_valid_until !== today()).slice(-2);
+    if (papersOf[0]) await c.query('UPDATE trips SET eway_valid_until = $1 WHERE id = $2', [day(1), papersOf[0].id]);
+    if (papersOf[1]) await c.query('UPDATE trips SET eway_bill_no = NULL, eway_valid_until = NULL WHERE id = $1', [papersOf[1].id]);
+    // the same sum as on the screen: diesel and toll both ways, bhatta, other, and the truck's fixed cost for each day
+    const q = { kmpl: 3.4, diesel_price: 94.2, toll_per_km: 2.1, allowance: 600, other: 150, days: 4, fixed_day: 1530, empty_return: 1, profit: 15, profit_rupees: 0 };
+    const [km, load] = [410, 32];
+    const cost = toPaisa(toPaisa(km * 2 / q.kmpl * q.diesel_price) + toPaisa(km * 2 * q.toll_per_km) + q.allowance + q.other + q.days * q.fixed_day);
+    await insertRow(c, 'quotes', { name: 'Raigarh to Nagpur plant', km, tons: load, rate: toPaisa((cost + toPaisa(cost * q.profit / 100)) / load), cost, inputs: q, created_by: owner.id });
     await c.query('DELETE FROM audit_log');
   });
   console.log(`Demo data is ready. Password for every demo login: ${password}\n  owner@demo.local, accounts@demo.local, dispatch@demo.local, and driver 9000000999\nDelete this database before using the app for real.`);

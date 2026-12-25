@@ -25,13 +25,13 @@ function prepare(user, input) {
 }
 router.use(allow('ops.view'));
 router.get('/', handle(async (req) => redact(req.user, (await query(
-  "SELECT * FROM delivery_order_progress ORDER BY CASE status WHEN 'open' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END, valid_until NULLS LAST, issue_date DESC LIMIT 1000")).rows)));
+  "SELECT o.*, p.trucks_a_day, p.recent_a_day, p.last_day, p.loads_left FROM delivery_order_progress o LEFT JOIN order_plan p ON p.id = o.id ORDER BY CASE o.status WHEN 'open' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END, (p.recent_a_day < p.trucks_a_day) DESC NULLS LAST, o.valid_until NULLS LAST, o.issue_date DESC LIMIT 1000")).rows)));
 router.get('/template', allow('orders.write'), handle(async (_q, res) => sendWorkbook(res, await buildDeliveryOrderTemplateWorkbook(), 'do-import-template.xlsx')));
 router.get('/export', allow('money.view'), handle(async (_q, res) => sendWorkbook(res, await buildDeliveryOrderExportWorkbook(), 'delivery-orders.xlsx')));
 router.post('/import/preview', allow('orders.write'), allow('money.view'), excel, handle((req) => previewDeliveryOrderWorkbook(req.file.buffer)));
 router.post('/import', allow('orders.write'), allow('money.view'), excel, handle((req) => importDeliveryOrdersFromWorkbook(req.file.buffer, req.user.id)));
 router.get('/:id', validate(idParam), handle(async (req) => {
-  const order = (await query('SELECT * FROM delivery_order_progress WHERE id = $1', [req.params.id])).rows[0];
+  const order = (await query('SELECT o.*, p.trucks_a_day, p.recent_a_day, p.last_day, p.loads_left, p.avg_load FROM delivery_order_progress o LEFT JOIN order_plan p ON p.id = o.id WHERE o.id = $1', [req.params.id])).rows[0];
   if (!order) throw new ApiError(404, 'Delivery order not found');
   const trips = await query("SELECT id, trip_date, lr_number, status, vehicle_no, driver_name, weight_tons, received_tons, freight FROM trip_financials WHERE delivery_order_id = $1 ORDER BY trip_date DESC, created_at DESC", [order.id]);
   return { ...redact(req.user, order), trips: redact(req.user, trips.rows) };

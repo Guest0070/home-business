@@ -20,7 +20,7 @@ export function validate(schema) {
         fields[key] ??= issue.message;
       }
       const [first, message] = Object.entries(fields)[0];
-      return next(new ApiError(400, `${first.replaceAll('_', ' ').replace(/ id$/, '')}: ${message}`, { fields }));
+      return next(new ApiError(400, first.startsWith('eway') ? message : `${first.replaceAll('_', ' ').replace(/ id$/, '')}: ${message}`, { fields }));
     }
     req.body = parsed.data.body;
     req.query = parsed.data.query;

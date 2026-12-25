@@ -63,6 +63,7 @@ export function Loaded({ load, children }) {
 }
 export function Tabs({ items, value, onChange }) {
   const ref = useMarker('[aria-selected="true"]', value);
+  useEffect(() => { const row = ref.current; const tab = row?.querySelector('[aria-selected="true"]'); if (tab && (tab.offsetLeft + tab.offsetWidth > row.scrollLeft + row.clientWidth || tab.offsetLeft < row.scrollLeft)) row.scrollLeft = tab.offsetLeft - 16; }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return <div className="tabs no-print" role="tablist" ref={ref}>{items.filter(Boolean).map(([id, label, count]) => <button key={id} type="button" role="tab" aria-selected={id === value} onClick={() => onChange(id)}>{label}{count ? <em>{count}</em> : null}</button>)}</div>;
 }
 export const Facts = ({ items }) => <dl className="facts">{items.filter(Boolean).map(([label, value, tone]) => <div key={label}><dt>{label}</dt><dd className={tone ? `text-${tone}` : ''}>{value ?? '–'}</dd></div>)}</dl>;
@@ -102,21 +103,23 @@ export function SearchBox({ value, onChange, placeholder = 'Search' }) {
 export const matches = (text, ...values) => !text.trim() || values.join(' ').toLowerCase().replace(/\s+/g, ' ').includes(text.trim().toLowerCase()) || values.join('').toLowerCase().replace(/\s+/g, '').includes(text.toLowerCase().replace(/\s+/g, ''));
 
 // ---------------------------------------------------------------- dialogs
-export function Dialog({ title, note, onClose, children, wide, foot }) {
+/** `locked` keeps a window open until its own button is pressed, for things that are shown only once. */
+export function Dialog({ title, note, onClose, children, wide, foot, locked }) {
   const ref = useRef(null);
   const titleId = useId();
   const close = useRef(onClose);
-  close.current = onClose;
+  close.current = locked ? () => {} : onClose;
   useEffect(() => {
     const node = ref.current;
+    const before = document.activeElement;
     if (!node.open) node.showModal();
     const cancel = (e) => { e.preventDefault(); close.current(); };
     node.addEventListener('cancel', cancel);
-    return () => { node.removeEventListener('cancel', cancel); node.close(); };
+    return () => { node.removeEventListener('cancel', cancel); node.close(); if (before?.isConnected && before !== document.body) before.focus({ preventScroll: true }); };
   }, []);
   return (
     <dialog ref={ref} className={`dialog${wide ? ' dialog-wide' : ''}`} aria-labelledby={titleId}>
-      <header><div><h2 id={titleId}>{title}</h2>{note && <p>{note}</p>}</div><button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={20} /></button></header>
+      <header><div><h2 id={titleId}>{title}</h2>{note && <p>{note}</p>}</div>{!locked && <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={20} /></button>}</header>
       <div className="dialog-body">{children}</div>
       {foot && <footer>{foot}</footer>}
     </dialog>

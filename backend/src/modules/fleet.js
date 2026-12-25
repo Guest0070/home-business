@@ -50,7 +50,7 @@ const vehicleShape = {
   vehicle_no: z.string().trim().min(4, 'Enter the truck number').max(40).transform((v) => v.toUpperCase().replace(/[\s-]+/g, '')),
   ownership: z.enum(['own', 'market']), owner_name: f.optText(140), owner_phone: f.optText(40),
   chassis_last5: z.preprocess((v) => v || undefined, z.string().regex(/^[A-Za-z0-9]{5}$/, 'Exactly 5 characters').optional()),
-  capacity_tons: f.optNumber(0.1, 200), gps_provider: f.optText(40), gps_vehicle_ref: f.optText(120), notes: f.optText(), is_active: f.bool(true)
+  capacity_tons: f.optNumber(0.1, 200), gps_provider: f.optText(40), gps_vehicle_ref: f.optText(120), wheels: z.preprocess((v) => (v === '' || v === null ? undefined : Number(v)), z.union([6, 10, 12, 14, 16, 18, 22].map((n) => z.literal(n))).optional()), notes: f.optText(), is_active: f.bool(true)
 };
 const vehicleStatus = z.object({ status: z.enum(['available', 'standby', 'repair']) });
 
@@ -87,7 +87,7 @@ vehicleRoutes.get('/:id', validate(idParam), handle(async (req) => {
         (SELECT COALESCE(SUM(profit), 0) FROM trip_financials WHERE vehicle_id = $1 AND status IN ('in_transit', 'delivered', 'closed') AND trip_date > CURRENT_DATE - 90) AS trip_profit,
         (SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE vehicle_id = $1 AND kind = 'workshop' AND cost_date > CURRENT_DATE - 90) AS workshop,
         (SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE vehicle_id = $1 AND kind = 'challans' AND cost_date > CURRENT_DATE - 90) AS challans,
-        (SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE vehicle_id = $1 AND kind IN ('tolls', 'shops') AND cost_date > CURRENT_DATE - 90) AS other`, [vehicle.id]) : { rows: [null] }
+        (SELECT COALESCE(SUM(amount), 0) FROM other_costs WHERE vehicle_id = $1 AND kind IN ('tolls', 'shops', 'driver_expenses') AND cost_date > CURRENT_DATE - 90) AS other`, [vehicle.id]) : { rows: [null] }
   ]);
   return { ...vehicle, papers: papers.rows, jobs: jobs.rows, challans: challans.rows, trips: trips.rows, last90: totals.rows[0] };
 }));
@@ -121,10 +121,10 @@ function masterRouter(table, label, shape, write) {
   router.delete('/:id', allow(...write), validate(idParam), handle((req) => removeOrArchive(table, req.params.id, label)));
   return router;
 }
-export const mineRoutes = masterRouter('mines', 'Mine', { name: f.text(160, 2), location: f.optText(200), is_active: f.bool(true) }, ['fleet.write', 'billing.write']);
+export const mineRoutes = masterRouter('mines', 'Mine', { name: f.text(160, 2), location: f.optText(200), closed_weekday: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.number().int().min(0).max(6).optional()), is_active: f.bool(true) }, ['fleet.write', 'billing.write']);
 export const factoryRoutes = masterRouter('factories', 'Party', {
   name: f.text(160, 2), contact_name: f.optText(120), phone: f.optText(40), email: f.optText(180), address: f.optText(), gstin: f.gstin(), state_code: f.stateCode(),
-  credit_days: f.optNumber(0, 365), is_active: f.bool(true)
+  credit_days: f.optNumber(0, 365), shortage_allow_pct: z.preprocess((v) => (v === '' || v === null ? 0 : v), z.coerce.number().min(0).max(20).optional()), is_active: f.bool(true)
 }, ['fleet.write', 'billing.write']);
 
 export const routeRoutes = Router();
@@ -279,6 +279,10 @@ async function syncWorkshop(client, vehicleId) {
 async function saveJob(client, input, user, id = null) {
   const { bank_account_id: accountId, ...row } = input;
   if (accountId && row.supplier_id) throw new ApiError(400, 'Choose either the bank it was paid from or the shop it is owed to, not both');
+  if (row.odometer_km !== undefined) {
+    const seen = (await client.query('SELECT MAX(km) AS km FROM odometer_readings WHERE vehicle_id = $1 AND read_on <= $2', [row.vehicle_id, row.opened_on])).rows[0].km;
+    if (seen !== null && row.odometer_km < seen) throw new ApiError(400, `The meter already showed ${seen.toLocaleString('en-IN')} km by then. Check the odometer figure.`);
+  }
   if (row.closed_on && row.closed_on < row.opened_on) throw new ApiError(400, 'The finish date is before the start date');
   const before = id ? (await client.query('SELECT vehicle_id FROM maintenance_jobs WHERE id = $1', [id])).rows[0] : null;
   const saved = id ? await updateRow(client, 'maintenance_jobs', id, { ...row, updated_at: new Date() }, 'Job') : await insertRow(client, 'maintenance_jobs', { ...row, created_by: user.id });

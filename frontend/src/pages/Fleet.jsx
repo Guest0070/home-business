@@ -1,21 +1,24 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { readChallans } from '../lib/paste.js';
 import { copyText } from '../lib/phone.js';
-import { addDays, date, fullDate, money, moneyShort, number, papers, route, stages, today, tons, words } from '../lib/format.js';
+import { addDays, date, dateTime, fullDate, money, moneyShort, number, papers, route, stages, today, tons, words } from '../lib/format.js';
 import { go, useCan, useLoad, useRoute } from '../lib/hooks.js';
 import { bankOptions, driverOptions, truckOptions, useMasters } from '../lib/masters.js';
 import { Button, Dialog, editable, Facts, Files, FormDialog, ImportDialog, Loaded, matches, MoreMenu, Notice, Page, Panel, Plate, SearchBox, Table, Tabs, Tag, useFeedback } from '../ui.jsx';
+import { tyreState } from './Tyres.jsx';
+import { itemsLeft, Left, Reports, Service } from './Upkeep.jsx';
+import './fleet-pages.css';
 
 // ================================================================ trucks
 function TruckForm({ truck, onClose, onSaved }) {
   const { toast } = useFeedback();
   return (
-    <FormDialog title={truck ? 'Edit truck' : 'Add truck'} onClose={onClose} initial={{ ownership: 'own', is_active: true, ...(truck && { ...editable(truck, ['vehicle_no', 'ownership', 'owner_name', 'owner_phone', 'chassis_last5', 'capacity_tons', 'gps_provider', 'gps_vehicle_ref', 'notes']), is_active: truck.is_active }) }}
+    <FormDialog title={truck ? 'Edit truck' : 'Add truck'} onClose={onClose} initial={{ ownership: 'own', is_active: true, ...(truck && { ...editable(truck, ['vehicle_no', 'ownership', 'owner_name', 'owner_phone', 'chassis_last5', 'capacity_tons', 'wheels', 'gps_provider', 'gps_vehicle_ref', 'notes']), is_active: truck.is_active }) }}
       fields={(f) => [
         { name: 'vehicle_no', label: 'Truck number', required: true, upper: true, placeholder: 'CG04AB1234' }, { name: 'ownership', label: 'Whose truck', type: 'select', options: [['own', 'Our own'], ['market', 'Hired from the market']] },
         f.ownership === 'market' && { name: 'owner_name', label: 'Owner', required: true, hint: 'Hire is added up under this name' }, f.ownership === 'market' && { name: 'owner_phone', label: 'Owner’s phone', type: 'tel' },
-        { name: 'capacity_tons', label: 'Carries, tons', type: 'number' }, { name: 'chassis_last5', label: 'Last 5 of chassis number', max: 5, upper: true, hint: 'Asked for on challan and road tax sites' },
+        { name: 'capacity_tons', label: 'Carries, tons', type: 'number' }, { name: 'wheels', label: 'Number of wheels', type: 'select', blank: 'Not set, 12 is assumed', options: [6, 10, 12, 14, 16, 18, 22].map((n) => [n, `${n} wheels`]) }, { name: 'chassis_last5', label: 'Last 5 of chassis number', max: 5, upper: true, hint: 'Asked for on challan and road tax sites' },
         { name: 'gps_provider', label: 'GPS company' }, { name: 'gps_vehicle_ref', label: 'GPS device or ID' }, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }, truck && { name: 'is_active', label: 'In use', type: 'check', hint: 'Untick to archive a truck you sold. Its history stays.' }
       ]}
       onSave={async (f) => { const saved = truck ? await api.put(`/vehicles/${truck.id}`, f) : await api.post('/vehicles', f); toast(`${saved.vehicle_no} saved`); onSaved(saved); }} />
@@ -39,6 +42,7 @@ function TruckDetail({ id }) {
             ['GPS', v.gps_provider || v.gps_vehicle_ref ? <a key="g" target="_blank" rel="noreferrer" href="https://wheelseye.com/portal/">{[v.gps_provider, v.gps_vehicle_ref].filter(Boolean).join(', ')}</a> : '–'], ['Unpaid challans', v.pending_challans ? `${v.pending_challans}, ${money(v.pending_challan_amount)}` : 'None', v.pending_challans ? 'red' : ''],
             v.last90 && ['Last 90 days, after repairs and challans', money(v.last90.trip_profit - v.last90.workshop - v.last90.challans - Number(v.last90.other || 0))], v.last90 && ['Trips in 90 days', v.last90.trips]]} />{v.notes && <p style={{ marginTop: 12 }}>{v.notes}</p>}
             {can('fleet.write') && !v.current_trip_id && v.is_active && v.status !== 'repair' && <div className="actions" style={{ marginTop: 14 }}>{v.status === 'standby' ? <Button onClick={() => status('available', 'Truck is free')}>Take off standby</Button> : <Button onClick={() => status('standby', 'Truck is on standby')}>Keep on standby</Button>}<Button kind="quiet" onClick={async () => { if (await confirm({ title: `Remove ${v.vehicle_no}?`, body: 'If it has any history it is archived, not deleted.', action: 'Remove truck' }) && await attempt(() => api.del(`/vehicles/${id}`))) go('/trucks'); }}>Remove truck</Button></div>}</Panel>
+          <TruckUpkeep truck={v} />
           <div className="cols cols-2">
             <Panel title="Papers" actions={can('fleet.write') && <Button onClick={() => setOpen({ paper: {} })}>Add paper</Button>} flush><Table rows={v.papers.filter((p) => p.status !== 'completed')} empty="No papers added. Add the insurance, fitness, permit and PUC dates to get reminders." onRow={can('fleet.write') ? (p) => setOpen({ paper: p }) : undefined} columns={[{ key: 'a', label: 'Paper', render: (p) => <>{papers[p.document_type]}<small>{p.reference_no}</small></> }, { key: 'b', label: 'Expires', render: (p) => fullDate(p.due_date) }, { key: 'c', label: 'State', render: (p) => <Tag value={p.reminder_state} tone={p.reminder_state === 'overdue' ? 'red' : undefined}>{p.reminder_state === 'overdue' ? 'Expired' : undefined}</Tag> }]} /></Panel>
             <Panel title="Workshop" flush><Table rows={v.jobs} empty="No workshop jobs yet." onRow={can('fleet.write') ? (j) => setOpen({ job: j }) : undefined} columns={[{ key: 'a', label: 'Job', render: (j) => <>{j.description}<small>{j.vendor}</small></> }, { key: 'b', label: 'Date', render: (j) => <>{date(j.opened_on)}{!j.closed_on && <small className="text-red">still open</small>}</> }, { key: 'c', label: 'Cost', num: true, render: (j) => money(j.total_cost) }]} /></Panel>
@@ -52,6 +56,26 @@ function TruckDetail({ id }) {
       {open?.paper && <PaperForm paper={{ vehicle_id: id, vehicle_no: v.vehicle_no, ...open.paper }} onClose={() => setOpen(null)} onSaved={done} />}
       {open?.job && <JobForm job={open.job === true ? { vehicle_id: id } : { ...open.job, vehicle_no: v.vehicle_no }} onClose={() => setOpen(null)} onSaved={done} />}
     </Page>
+  );
+}
+/** Meter, tyres, services and what drivers reported, with links to where each is looked after. */
+function TruckUpkeep({ truck }) {
+  const service = useLoad(truck.ownership === 'own' ? '/service' : null);
+  const tyres = useLoad('/tyres');
+  const checks = useLoad(`/checks?vehicleId=${truck.id}`);
+  const meter = service.data?.trucks.find((t) => t.id === truck.id);
+  const due = itemsLeft((service.data?.due || []).filter((d) => d.vehicle_id === truck.id));
+  const on = tyres.data?.tyres.filter((t) => t.vehicle_id === truck.id) || [];
+  const worn = on.filter((t) => tyreState(t) === 'worn').length;
+  const unchecked = on.filter((t) => tyreState(t) === 'unchecked').length;
+  const waiting = checks.data?.filter((c) => c.status === 'open') || [];
+  return (
+    <Panel title="Meter, tyres and service">
+      <Facts items={[truck.ownership === 'own' && ['Meter', meter?.read_on ? `${number(meter.km_now)} km` : 'No reading yet'], meter?.read_on && ['Last reading', `${number(meter.read_km)} km on ${date(meter.read_on)}`], ['Wheels', truck.wheels || 'Not set'],
+        ['Tyres', <a key="t" href={`#/tyres/truck/${truck.id}`}>{on.length ? [`${on.length} recorded`, worn && `${worn} worn`, unchecked && `${unchecked} to check`].filter(Boolean).join(', ') : 'Record them'}</a>, worn ? 'red' : ''], ['Driver reports', <a key="r" href={`#/workshop/reports?truck=${truck.vehicle_no}`}>{waiting.length ? `${waiting.length} to answer` : 'None open'}</a>]]} />
+      {due.length > 0 && <div className="upkeep-line">{due.slice(0, 4).map((d) => <Left key={d.item_id} item={d} />)}<a href={`#/workshop/service?truck=${truck.vehicle_no}`}>All services</a></div>}
+      {waiting.map((c) => <Notice key={c.id} tone={c.faults.some((x) => ['brakes', 'tyres'].includes(x)) ? 'red' : 'amber'}>{c.driver_name || 'The driver'} reported {c.faults.join(', ') || 'a problem'} on {dateTime(c.checked_at)}{c.notes ? `: ${c.notes}` : ''}. {c.times > 1 && `Time ${c.times} in 60 days.`} <a href="#/workshop/reports">Answer</a></Notice>)}
+    </Panel>
   );
 }
 const dayNumber = (text) => Date.UTC(...text.split('-').map((n, i) => Number(n) - (i === 1 ? 1 : 0))) / 86400000;
@@ -143,7 +167,7 @@ export function Papers() {
     return <td key={type}><button type="button" className={p?.reminder_state || 'none'} disabled={!write} title={p ? `${p.days_left < 0 ? `Expired ${-p.days_left} days ago` : `${p.days_left} days left`}` : undefined} onClick={() => setOpen({ vehicle_id: v.id, vehicle_no: v.vehicle_no, document_type: type, ...p, choose: Boolean(p) })}>{text}</button></td>;
   };
   return (
-    <Page title="Papers" note="Red has expired, amber expires soon. A truck cannot start a trip when its PUC or national permit has under 2 days left." actions={<><input type="month" aria-label="Month to print" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: 'auto' }} /><Button onClick={() => attempt(() => api.download(`/compliance/expiry-pdf?month=${month}`, `papers-expiring-${month}.pdf`))}>Expiry list, PDF</Button>{write && <Button kind="primary" onClick={() => setOpen({})}>Add paper</Button>}</>}>
+    <Page title="Papers" note="Red has expired, amber expires soon. A truck cannot start when its insurance, fitness, permit or PUC, or the driver’s licence, ends before it should be back. The owner or a manager can allow it with a reason." actions={<><input type="month" aria-label="Month to print" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: 'auto' }} /><Button onClick={() => attempt(() => api.download(`/compliance/expiry-pdf?month=${month}`, `papers-expiring-${month}.pdf`))}>Expiry list, PDF</Button>{write && <Button kind="primary" onClick={() => setOpen({})}>Add paper</Button>}</>}>
       <div className="toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Truck number" /><label className="check"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} />Only trucks that need something</label></div>
       <Loaded load={load}>{(data) => {
         const rows = data.vehicles.filter((v) => matches(search, v.vehicle_no) && (!only || data.documentTypes.some((t) => ['overdue', 'due_soon'].includes(grid.get(`${v.id}${t}`)?.reminder_state))));
@@ -249,8 +273,13 @@ export function JobForm({ job = {}, onClose, onSaved }) {
     </FormDialog>
   );
 }
-export function Workshop() {
+export function Workshop({ parts = [] }) {
   const load = useLoad('/maintenance');
+  const reports = useLoad('/checks', { every: 60000 });
+  const top = useRef(null);
+  // on a phone the chosen tab can be outside the row
+  useEffect(() => { const t = top.current?.querySelector('[aria-selected="true"]'); if (t) t.parentElement.scrollLeft = t.offsetLeft - 40; }, [parts]);
+  const area = ['service', 'reports'].includes(parts[0]) ? parts[0] : 'jobs';
   const can = useCan();
   const [tab, setTab] = useState('open');
   const [search, setSearch] = useState('');
@@ -259,10 +288,11 @@ export function Workshop() {
   const rows = (load.data || []).filter((j) => (tab === 'open' ? !j.closed_on : tab === 'due' ? j.next_due_date && j.next_due_date <= addDays(today(), 30) : true) && matches(search, j.vehicle_no, j.description, j.vendor, j.category));
   const spent = (load.data || []).filter((j) => j.opened_on.startsWith(month)).reduce((s, j) => s + Number(j.total_cost), 0);
   return (
-    <Page title="Workshop" note={load.data && `${moneyShort(spent)} spent this month`} actions={can('fleet.write') && <Button kind="primary" onClick={() => setOpen({})}>New job</Button>}>
-      <Tabs value={tab} onChange={setTab} items={[['open', 'In workshop now', load.data?.filter((j) => !j.closed_on).length], ['due', 'Next due'], ['all', 'All jobs']]} />
+    <Page title="Workshop" note={load.data && `${moneyShort(spent)} spent this month`} actions={area === 'jobs' && can('fleet.write') && <Button kind="primary" onClick={() => setOpen({})}>New job</Button>}>
+      <div ref={top}><Tabs value={area === 'jobs' ? tab : area} onChange={(t) => { const jobs = ['open', 'due', 'all'].includes(t); if (jobs) setTab(t); if (jobs ? area !== 'jobs' : area !== t) go(jobs ? '/workshop' : `/workshop/${t}`); }} items={[['open', 'In workshop now', load.data?.filter((j) => !j.closed_on).length], ['due', 'Next due'], ['all', 'All jobs'], ['service', 'Service by km'], ['reports', 'Driver reports', reports.data?.filter((c) => c.status === 'open').length]]} /></div>
+      {area === 'service' ? <Service /> : area === 'reports' ? <Reports onAnswered={() => { reports.reload(); load.reload(); }} /> : <>
       <div className="toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Truck, work or workshop" /></div>
-      <Loaded load={load}>{() => <Panel flush><Table rows={rows} empty={tab === 'open' ? 'No trucks in the workshop.' : 'Nothing here.'} onRow={can('fleet.write') ? setOpen : undefined} columns={[{ key: 'v', label: 'Truck', main: true, render: (j) => <Plate small no={j.vehicle_no} /> }, { key: 'w', label: 'Work', render: (j) => <>{j.description}<small>{[words(j.category), j.vendor].filter(Boolean).join(', ')}</small></> }, { key: 'o', label: 'In', render: (j) => date(j.opened_on) }, { key: 'c', label: 'Out', render: (j) => (j.closed_on ? date(j.closed_on) : <Tag tone="red">Still in</Tag>) }, { key: 'k', label: 'Odometer', num: true, render: (j) => (j.odometer_km ? `${number(j.odometer_km)} km` : '–') }, { key: 'n', label: 'Next due', render: (j) => date(j.next_due_date) }, { key: 't', label: 'Cost', num: true, render: (j) => money(j.total_cost) }]} /></Panel>}</Loaded>
+      <Loaded load={load}>{() => <Panel flush><Table rows={rows} empty={tab === 'open' ? 'No trucks in the workshop.' : 'Nothing here.'} onRow={can('fleet.write') ? setOpen : undefined} columns={[{ key: 'v', label: 'Truck', main: true, render: (j) => <Plate small no={j.vehicle_no} /> }, { key: 'w', label: 'Work', render: (j) => <>{j.description}<small>{[words(j.category), j.vendor].filter(Boolean).join(', ')}</small></> }, { key: 'o', label: 'In', render: (j) => date(j.opened_on) }, { key: 'c', label: 'Out', render: (j) => (j.closed_on ? date(j.closed_on) : <Tag tone="red">Still in</Tag>) }, { key: 'k', label: 'Odometer', num: true, render: (j) => (j.odometer_km ? `${number(j.odometer_km)} km` : '–') }, { key: 'n', label: 'Next due', render: (j) => date(j.next_due_date) }, { key: 't', label: 'Cost', num: true, render: (j) => money(j.total_cost) }]} /></Panel>}</Loaded></>}
       {open && <JobForm job={open} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); load.reload(); }} />}
     </Page>
   );

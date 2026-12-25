@@ -196,6 +196,12 @@ export async function loadDataset(kind, filters = {}) {
     ).then((result) => result.rows);
   }
 
+  if (kind === 'credit-notes') {
+    const { where, values } = buildDateWhere('n.note_date', filters);
+    return query(`SELECT n.note_no, n.kind, n.note_date, i.invoice_no, i.invoice_date, f.name AS factory_name, f.gstin, n.reason, n.taxable_amount, n.cgst, n.sgst, n.igst, n.total_amount
+      FROM credit_notes n JOIN invoices i ON i.id = n.invoice_id JOIN factories f ON f.id = n.factory_id ${where} ORDER BY n.note_date DESC, n.created_at DESC`, values).then((r) => r.rows);
+  }
+
   if (kind === 'payments') {
     const { where, values } = buildDateWhere('p.payment_date', filters);
     return query(
@@ -324,9 +330,9 @@ export async function loadDataset(kind, filters = {}) {
   const plain = {
     challans: ['offence_date', "SELECT c.challan_no, v.vehicle_no, c.offence_date, c.offence, c.location, c.amount, c.status, c.paid_on, c.paid_amount, c.payment_ref, d.name AS driver_name, c.recover_from_driver FROM traffic_challans c JOIN vehicles v ON v.id = c.vehicle_id LEFT JOIN drivers d ON d.id = c.driver_id"],
     workshop: ['opened_on', 'SELECT v.vehicle_no, j.opened_on, j.closed_on, j.category, j.description, j.vendor, j.bill_no, j.odometer_km, j.parts_cost, j.labour_cost, j.total_cost, j.next_due_date FROM maintenance_jobs j JOIN vehicles v ON v.id = j.vehicle_id'],
-    invoices: ['invoice_date', "SELECT invoice_no, invoice_date, due_date, factory_name, buyer->>'gstin' AS gstin, status, gst_mode, gst_rate, taxable_amount, cgst, sgst, igst, total_amount, paid_amount, balance, payment_status FROM invoice_status"],
+    invoices: ['invoice_date', "SELECT invoice_no, invoice_date, due_date, factory_name, buyer->>'gstin' AS gstin, status, gst_mode, gst_rate, taxable_amount, cgst, sgst, igst, total_amount, credited_amount, paid_amount, balance, payment_status FROM invoice_status"],
     'invoice-lines': ['invoice_date', 'SELECT i.invoice_no, i.invoice_date, i.status, i.factory_name, l.line_no, l.trip_date, l.lr_number, l.vehicle_no, l.from_name, l.to_name, l.tons, l.rate_per_ton, l.amount FROM invoice_lines l JOIN invoice_status i ON i.id = l.invoice_id'],
-    'party-ledger': [null, 'SELECT factory_name, freight_billing, gst_billing, shortage_deductions, tds_deductions, payments_received, pending_balance, uninvoiced_freight, overdue_amount FROM party_ledger ORDER BY factory_name'],
+    'party-ledger': [null, 'SELECT factory_name, freight_billing, gst_billing, credit_notes, shortage_deductions, tds_deductions, payments_received, pending_balance, uninvoiced_freight, overdue_amount FROM party_ledger ORDER BY factory_name'],
     'supplier-ledger': [null, 'SELECT name, kind, phone, gstin, opening_balance, bills, paid, discounts, balance, litres FROM supplier_ledger ORDER BY name'],
     'supplier-entries': ['entry_date', 'SELECT e.entry_date, s.name AS supplier, e.kind, e.item, e.bill_no, v.vehicle_no, t.lr_number, e.litres, e.amount, e.reference_no, e.notes FROM supplier_entries e JOIN suppliers s ON s.id = e.supplier_id LEFT JOIN vehicles v ON v.id = e.vehicle_id LEFT JOIN trips t ON t.id = e.trip_id'],
     tolls: ['paid_at::date', 'SELECT c.paid_at::date AS date, to_char(c.paid_at, \'HH24:MI\') AS time, v.vehicle_no, c.plaza, c.amount, t.lr_number, c.reference_no FROM toll_charges c JOIN vehicles v ON v.id = c.vehicle_id LEFT JOIN trips t ON t.id = c.trip_id'],

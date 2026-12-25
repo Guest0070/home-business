@@ -8,8 +8,8 @@ import { handle } from '../utils/handler.js';
 import { uploadFile } from '../utils/upload.js';
 
 const router = Router();
-const owners = { trip: 'trips', vehicle: 'vehicles', driver: 'drivers', challan: 'traffic_challans', maintenance: 'maintenance_jobs', compliance: 'vehicle_compliance_items' };
-const writePermissions = { trip: ['trips.write'], vehicle: ['fleet.write'], driver: ['drivers.write'], challan: ['fleet.write', 'cash.write'], maintenance: ['fleet.write'], compliance: ['fleet.write'] };
+const owners = { trip: 'trips', vehicle: 'vehicles', driver: 'drivers', challan: 'traffic_challans', maintenance: 'maintenance_jobs', compliance: 'vehicle_compliance_items', order: 'delivery_orders', accident: 'accidents', check: 'truck_checks', claim: 'expense_claims' };
+const writePermissions = { trip: ['trips.write'], vehicle: ['fleet.write'], driver: ['drivers.write'], challan: ['fleet.write', 'cash.write'], maintenance: ['fleet.write'], compliance: ['fleet.write'], order: ['orders.write'], accident: ['fleet.write'], check: ['fleet.write'], claim: ['cash.write'] };
 
 /** Trust the bytes, not the name or the type the browser claims. */
 export function detectType(data) {
@@ -20,6 +20,8 @@ export function detectType(data) {
   return null;
 }
 export const fileUpload = uploadFile(['.jpg', '.jpeg', '.png', '.webp', '.pdf'], 6);
+/** The same, for a form that may come with a photo or without one. */
+export const optionalFile = (req, res, next) => (req.is('multipart/form-data') ? fileUpload(req, res, next) : next());
 
 export async function storeFile({ entityType, entityId, label, file, userId, once = false }) {
   const mime = detectType(file.buffer);
@@ -39,13 +41,16 @@ export async function storeFile({ entityType, entityId, label, file, userId, onc
   });
 }
 const checkType = (type) => { if (!Object.hasOwn(owners, type)) throw new ApiError(404, 'Files cannot be attached here'); return type; };
+// What a driver spent is for the people who handle cash, like the list it belongs to.
+const mayRead = (user, type) => can(user, 'ops.view') && (type !== 'claim' || can(user, 'cash.view'));
 const isUuid = (value) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 
 router.get('/:type/:entityId', handle(async (req) => {
   const type = checkType(req.params.type);
-  if (!can(req.user, 'ops.view')) throw new ApiError(403, 'Your login cannot see these files');
+  if (!mayRead(req.user, type)) throw new ApiError(403, 'Your login cannot see these files');
   if (!isUuid(req.params.entityId)) throw new ApiError(404, 'Record not found');
-  return (await query('SELECT id, label, file_name, mime_type, size_bytes, created_at FROM attachments WHERE entity_type = $1 AND entity_id = $2 ORDER BY created_at', [type, req.params.entityId])).rows;
+  // police and court papers of an accident are for the owner and manager, and whoever added them
+  return (await query('SELECT id, label, file_name, mime_type, size_bytes, created_at FROM attachments WHERE entity_type = $1 AND entity_id = $2 AND ($3 OR uploaded_by = $4) ORDER BY created_at', [type, req.params.entityId, type !== 'accident' || can(req.user, 'trips.approve'), req.user.id])).rows;
 }));
 router.post('/:type/:entityId', (req, _res, next) => {
   try {
@@ -58,20 +63,23 @@ router.post('/:type/:entityId', (req, _res, next) => {
 router.get('/:id', validate(idParam), handle(async (req, res) => {
   const row = (await query('SELECT * FROM attachments WHERE id = $1', [req.params.id])).rows[0];
   if (!row) throw new ApiError(404, 'File not found');
-  if (!can(req.user, 'ops.view') && row.uploaded_by !== req.user.id) throw new ApiError(403, 'Your login cannot see this file');
+  if (!mayRead(req.user, row.entity_type) && row.uploaded_by !== req.user.id) throw new ApiError(403, 'Your login cannot see this file');
+  if (row.entity_type === 'accident' && !can(req.user, 'trips.approve') && row.uploaded_by !== req.user.id) throw new ApiError(403, 'Only the owner or a manager can see this file');
   res.setHeader('Content-Type', row.mime_type);
   res.setHeader('Content-Disposition', `inline; filename="${row.file_name}"`);
   res.setHeader('Cache-Control', 'private, max-age=86400');
   res.send(row.data);
 }));
 router.delete('/:id', validate(idParam), handle(async (req) => {
-  const row = (await query('SELECT entity_type, entity_id FROM attachments WHERE id = $1', [req.params.id])).rows[0];
+  const row = (await query('SELECT entity_type, entity_id, uploaded_by FROM attachments WHERE id = $1', [req.params.id])).rows[0];
   if (!row) throw new ApiError(404, 'File not found');
   if (!writePermissions[row.entity_type].some((p) => can(req.user, p))) throw new ApiError(403, 'Your login cannot remove this file');
+  if (row.entity_type === 'accident' && !can(req.user, 'trips.approve') && row.uploaded_by !== req.user.id) throw new ApiError(403, 'Only the owner or a manager can remove this file');
   if (row.entity_type === 'trip' && !can(req.user, 'trips.approve')) {
     const settled = await query("SELECT 1 FROM trips t WHERE t.id = $1 AND (t.status = 'closed' OR EXISTS (SELECT 1 FROM invoice_lines l WHERE l.trip_id = t.id AND l.is_active))", [row.entity_id]);
     if (settled.rows[0]) throw new ApiError(403, 'This trip is closed or billed, so only the owner or a manager can remove its slips');
   }
+  if (row.entity_type === 'claim' && !can(req.user, 'trips.approve') && (await query("SELECT 1 FROM expense_claims WHERE id = $1 AND status <> 'waiting'", [row.entity_id])).rows[0]) throw new ApiError(403, 'This expense is already answered, so only the owner or a manager can remove its bill');
   await query('DELETE FROM attachments WHERE id = $1', [req.params.id]);
   return { message: 'File removed' };
 }));

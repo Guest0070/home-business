@@ -16,8 +16,10 @@ router.get('/', handle(async (req) => {
     return trips.rows.map((t) => ({ id: `trip-${t.id}`, title: 'नई ट्रिप / New trip', body: [t.vehicle_no, [t.mine_name, t.factory_name].filter(Boolean).join(' - ')].filter(Boolean).join(': '), link: '/' }));
   }
   if (!can(req.user, 'ops.view')) return [];
-  return (await loadAlerts(req.user)).filter((a) => a.severity === 'high').slice(0, 30)
-    .map((a) => ({ id: `${a.kind}-${a.id}`, title: [a.vehicle_no, a.title].filter(Boolean).join(': '), body: a.kind === 'halt' || a.kind === 'eway' || a.kind === 'order' || a.kind === 'invoice' ? a.detail : '', link: a.link.replace(/^#/, '') }));
+  // A long list of late bills must not push out a truck with bad brakes, so bills come last.
+  const urgent = (await loadAlerts(req.user)).filter((a) => a.severity === 'high');
+  return [...urgent.filter((a) => a.kind !== 'invoice'), ...urgent.filter((a) => a.kind === 'invoice')].slice(0, 40)
+    .map((a) => ({ id: `${a.kind}-${a.id}`, title: [a.vehicle_no, a.title].filter(Boolean).join(': '), body: a.kind === 'halt' || a.kind === 'check' || a.kind === 'promise' || a.kind === 'backup' || a.kind === 'eway' || a.kind === 'order' || a.kind === 'invoice' ? a.detail : '', link: a.link.replace(/^#/, '') }));
 }));
 export default router;
 

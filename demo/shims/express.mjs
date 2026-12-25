@@ -65,7 +65,7 @@ export default function express() {
   /** Takes a plain description of a request and resolves with the answer. */
   app.answer = ({ method, url, headers = {}, body, file }) => new Promise((resolve) => {
     const at = new URL(url, 'http://demo');
-    const req = { method, url: at.pathname + at.search, originalUrl: at.pathname + at.search, path: at.pathname, query: Object.fromEntries(at.searchParams), params: {}, headers, body, demoFile: file, ip: '127.0.0.1', protocol: 'https', socket: { remoteAddress: '127.0.0.1' }, get: (n) => headers[n.toLowerCase()], on() {} };
+    const req = { method, url: at.pathname + at.search, originalUrl: at.pathname + at.search, path: at.pathname, query: Object.fromEntries(at.searchParams), params: {}, headers, body, demoFile: file, ip: '127.0.0.1', protocol: 'https', socket: { remoteAddress: '127.0.0.1' }, get: (n) => headers[n.toLowerCase()], is: () => Boolean(file), on() {} };
     app(req, new Response(resolve), (error) => resolve({ status: 500, headers: { 'content-type': 'application/json' }, body: Buffer.from(JSON.stringify({ message: error?.message || 'Not found' })) }));
   });
   return app;

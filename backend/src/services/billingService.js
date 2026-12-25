@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { today } from '../config/env.js';
 import { postBankEntry, removeBankEntry } from './bankLinks.js';
 import { ApiError } from '../utils/apiError.js';
 import { toPaisa } from '../utils/money.js';
@@ -173,10 +174,49 @@ export async function cancelInvoice(client, id, reason) {
   const found = (await client.query('SELECT factory_id FROM invoices WHERE id = $1', [id])).rows[0];
   if (!found) throw new ApiError(404, 'Invoice not found');
   await lockParty(client, found.factory_id);
+  if ((await client.query('SELECT 1 FROM credit_notes WHERE invoice_id = $1 LIMIT 1', [id])).rows[0]) throw new ApiError(409, 'A credit or debit note was made for this invoice, so it can no longer be cancelled. Correct it with another note.');
   const row = (await client.query("UPDATE invoices SET status = 'cancelled', cancel_reason = $1 WHERE id = $2 AND status = 'issued' RETURNING *", [reason, id])).rows[0];
   if (!row) throw new ApiError(409, 'That invoice is already cancelled');
   await client.query('UPDATE invoice_lines SET is_active = FALSE WHERE invoice_id = $1', [id]);
   await client.query('DELETE FROM payment_invoice_allocations WHERE invoice_id = $1', [id]);
   await settleOldestFirst(client, row.factory_id);
   return row;
+}
+
+/** Corrects a bill the party has already booked: a credit note takes money off it, a debit note adds to it. The bill itself stays as it was. */
+export async function createNote(client, invoiceId, input, userId) {
+  const found = (await client.query('SELECT factory_id FROM invoices WHERE id = $1', [invoiceId])).rows[0];
+  if (!found) throw new ApiError(404, 'Invoice not found');
+  await lockParty(client, found.factory_id);
+  await client.query('SELECT pg_advisory_xact_lock(724505)');
+  const invoice = (await client.query('SELECT * FROM invoice_status WHERE id = $1', [invoiceId])).rows[0];
+  if (invoice.status !== 'issued') throw new ApiError(409, 'That invoice is cancelled');
+  if (input.note_date < invoice.invoice_date) throw new ApiError(400, 'The note is dated before its invoice');
+  if (input.note_date > today()) throw new ApiError(400, 'The note date is in the future');
+  const taxable = round(input.amount);
+  const used = (await client.query("SELECT COALESCE(SUM(s * taxable_amount), 0) AS n, COALESCE(SUM(s * cgst), 0) AS half, COALESCE(SUM(s * igst), 0) AS igst FROM (SELECT *, CASE WHEN kind = 'credit' THEN 1 ELSE -1 END AS s FROM credit_notes WHERE invoice_id = $1) x", [invoiceId])).rows[0];
+  if (input.kind === 'credit' && taxable > round(invoice.taxable_amount - used.n)) throw new ApiError(400, `Only ₹${round(invoice.taxable_amount - used.n).toLocaleString('en-IN')} before tax is left on this invoice`);
+  // the note carries GST the same way its invoice did
+  const local = Number(invoice.cgst) > 0; const across = Number(invoice.igst) > 0;
+  // many small notes must not give back more GST than was charged, and the last one gives back exactly the rest
+  const tax = (on, rate, left) => { if (!on) return 0; const exact = round(taxable * rate); return input.kind === 'debit' ? exact : taxable === round(invoice.taxable_amount - used.n) ? round(left) : Math.min(exact, round(left)); };
+  const half = tax(local, invoice.gst_rate / 200, invoice.cgst - used.half);
+  const igst = tax(across, invoice.gst_rate / 100, invoice.igst - used.igst);
+  const fy = financialYear(input.note_date);
+  const seq = (await client.query('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM credit_notes WHERE fy = $1 AND kind = $2', [fy, input.kind])).rows[0].n;
+  const note = (await client.query(
+    `INSERT INTO credit_notes (kind, note_no, fy, seq, invoice_id, factory_id, note_date, reason, taxable_amount, cgst, sgst, igst, total_amount, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13) RETURNING *`,
+    [input.kind, `${input.kind === 'credit' ? 'CN' : 'DN'}/${fy}/${String(seq).padStart(4, '0')}`, fy, seq, invoiceId, invoice.factory_id, input.note_date, input.reason, taxable, half, igst, round(taxable + half * 2 + igst), userId])).rows[0];
+  // money already set against the invoice may now be more than it is worth: the newest part is freed for other bills
+  let over = -round((await client.query('SELECT balance FROM invoice_status WHERE id = $1', [invoiceId])).rows[0].balance);
+  for (const a of over > 0 ? (await client.query('SELECT a.payment_id, a.amount FROM payment_invoice_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.invoice_id = $1 ORDER BY p.payment_date DESC, p.created_at DESC', [invoiceId])).rows : []) {
+    const cut = Math.min(over, round(a.amount));
+    if (cut === round(a.amount)) await client.query('DELETE FROM payment_invoice_allocations WHERE payment_id = $1 AND invoice_id = $2', [a.payment_id, invoiceId]);
+    else await client.query('UPDATE payment_invoice_allocations SET amount = amount - $1 WHERE payment_id = $2 AND invoice_id = $3', [cut, a.payment_id, invoiceId]);
+    over = round(over - cut);
+    if (over <= 0) break;
+  }
+  await settleOldestFirst(client, invoice.factory_id);
+  return note;
 }

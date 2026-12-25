@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { AlertTriangle, Ban } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import { api, queryString } from '../lib/api.js';
 import { addDays, date, dateTime, haltTypes, money, moneyExact, moneyShort, number, route, since, stages, today, tons, words } from '../lib/format.js';
 import { go, useCan, useDebounced, useLoad, useRoute } from '../lib/hooks.js';
@@ -7,6 +8,8 @@ import { Button, Dialog, editable, Facts, Files, FormDialog, ImportDialog, Loade
 import { CashForm } from './Drivers.jsx';
 import { TripRoad } from '../motion.jsx';
 import LorryReceipt from './LorryReceipt.jsx';
+import { readable, startTrip } from './ops.jsx';
+import './fleet-pages.css';
 
 const costKeys = ['diesel_litres', 'diesel_cost', 'driver_allowance', 'toll', 'other_expenses', 'hire_charges', 'diesel_by_driver', 'toll_by_driver'];
 const tripKeys = ['trip_date', 'lr_number', 'vehicle_id', 'driver_id', 'delivery_order_id', 'mine_id', 'factory_id', 'distance_km', 'weight_tons', 'rate_per_ton', 'received_tons', 'return_party_id', 'return_from_name', 'return_to_name', 'return_weight_tons', 'return_rate_per_ton', 'return_notes', 'notes', 'goods', 'eway_bill_no', 'eway_valid_until'];
@@ -14,6 +17,37 @@ const blankZero = (v) => (Number(v) === 0 ? '' : v);
 
 /** One day for every 200 km or part of it, counted to midnight of the next day. */
 const ewayHint = (km) => (Number(km) > 0 ? `For ${number(km)} km, a bill made today normally ends on ${date(addDays(today(), Math.ceil(Number(km) / 200)))}. Copy the date from the bill.` : 'Copy it from the bill. You are warned the day before.');
+
+/** Everything that speaks against sending this truck and driver, before the form is saved. */
+function ReadyCheck({ form, km }) {
+  const can = useCan();
+  const path = form.vehicle_id ? `/trips/ready${queryString({ vehicle_id: form.vehicle_id, driver_id: form.driver_id, order_id: form.delivery_order_id, mine_id: form.mine_id, factory_id: form.factory_id, km, tons: form.weight_tons })}` : null;
+  const load = useLoad(useDebounced(path));
+  const r = load.data;
+  if (!path) return null;
+  if (!r) return <p className="quiet">{load.error ? `The papers could not be checked. ${load.error.message}` : 'Checking papers and licence…'}</p>;
+  const bad = r.hard.length + r.stop.length;
+  const known = km || form.delivery_order_id || (form.mine_id && form.factory_id);
+  const back = known ? `Back by ${date(r.until)}, by the usual days of this route. ` : '';
+  if (!bad && !r.warn.length) return <details className="ready fine"><summary>All fine{form.driver_id ? '' : ' with the truck'}</summary><p>{back}Insurance, fitness, permit and PUC {form.driver_id ? 'and the driver’s licence ' : ''}{known ? 'last until then' : 'are valid today'}. No unpaid challans and no open report on brakes or tyres.</p></details>;
+  const later = form.status === 'planned' ? 'You can plan it now. This has to be settled before it starts.' : can('trips.approve') ? 'When you save, you are asked for a reason to allow it.' : 'Only the owner or a manager can allow it. You can save the trip as planned.';
+  return (
+    <div className={`ready ${bad ? 'stop' : 'warn'}`} role="status">
+      <strong>{r.hard.length ? 'This truck cannot start' : r.stop.length ? 'Not ready to start' : 'Good to go, but look at this'}</strong>
+      <ul>{[...r.hard, ...r.stop].map((x) => <li key={x}><Ban size={15} aria-hidden />{readable(x)}</li>)}{r.warn.map((x) => <li key={x} className="soft"><AlertTriangle size={15} aria-hidden />{readable(x)}</li>)}</ul>
+      {r.hard.length > 0 ? <small>{can('fleet.write') ? <a href="#/workshop/reports">Driver reports</a> : 'Ask the office to answer the driver’s report.'}</small> : r.stop.length > 0 && <small>{back}{later}</small>}
+    </div>
+  );
+}
+/** What the rate list says, when nobody has typed a rate and the order has none. */
+function ListRate({ mine, party, day, saved, set }) {
+  const load = useLoad(mine && party && day ? `/rates/for${queryString({ mine_id: mine, factory_id: party, date: day })}` : null);
+  if (!load.data?.rate) return null;
+  const by = load.data.diesel_price ? `, at diesel ${moneyExact(load.data.diesel_price)}` : '';
+  return saved ? <>The rate list says {moneyExact(load.data.rate)}{by}. <button type="button" className="link-btn" onClick={() => set(load.data.rate)}>Use it</button></> : <>Left blank, it becomes {moneyExact(load.data.rate)} from the rate list{by}.</>;
+}
+/** Loaded against received, and how much of it is more than the party lets pass. */
+const shortText = (t) => { const over = Number(t.shortage_over_tons || 0); const all = Number(t.shortage_tons); return over >= all ? tons(all) : over > 0 ? `${tons(all)}, ${tons(over)} above the party’s limit` : `${tons(all)}, within the party’s limit`; };
 
 function costFields({ market, seeMoney }) {
   return [
@@ -27,8 +61,9 @@ function costFields({ market, seeMoney }) {
 export function TripForm({ trip, copy, onClose, onSaved }) {
   const can = useCan();
   const lists = useMasters('vehicles', 'drivers', 'mines', 'factories', 'orders', 'routes');
-  const { toast } = useFeedback();
+  const { toast, confirm } = useFeedback();
   const seeMoney = can('money.view');
+  const put = useRef(null); // lets a hint fill a field
   const [seen] = useState(trip?.updated_at); // the page behind refreshes by itself, but this form shows the trip as it was when it opened
   if (!lists) return <Dialog title={trip ? 'Edit trip' : 'New trip'} onClose={onClose}><p className="quiet">Loading trucks and drivers…</p></Dialog>;
   const source = trip || copy;
@@ -48,6 +83,7 @@ export function TripForm({ trip, copy, onClose, onSaved }) {
     const path = lists.routes.find((r) => r.mine_id === f.mine_id && r.factory_id === f.factory_id);
     const past = f.trip_date < today();
     const market = truck(f.vehicle_id)?.ownership === 'market' || (trip?.ownership === 'market' && f.vehicle_id === trip.vehicle_id);
+    const checks = trip ? trip.status === 'planned' || (['loading', 'in_transit'].includes(trip.status) && (f.vehicle_id !== trip.vehicle_id || f.driver_id !== trip.driver_id)) : f.status !== 'delivered';
     const showReturn = f.show_return || f.return_party_id || Number(f.return_weight_tons) > 0;
     return [
       { name: 'trip_date', label: 'Date', type: 'date', required: true, then: (v) => (!trip && v < today() ? { status: 'delivered' } : {}) },
@@ -55,12 +91,13 @@ export function TripForm({ trip, copy, onClose, onSaved }) {
       { name: 'driver_id', label: 'Driver', type: 'picker', required: true, options: drivers, custom: (now) => ({ label: 'Add new driver', value: now.driver_id ? '' : now.driver_name }), then: (_v, option) => ({ driver_name: option?.custom || '' }), hint: !f.driver_id && f.driver_name ? 'New driver, added when you save' : undefined },
       !trip && { name: 'status', label: 'Where is it now?', type: 'select', options: past ? [['delivered', 'Already delivered'], ['in_transit', 'Still on the road']] : [['planned', 'Planned, not started'], ['loading', 'Loading at the mine'], ['in_transit', 'On the road'], ['delivered', 'Already delivered']] },
       { name: 'delivery_order_id', label: 'Delivery order', type: 'picker', options: orders, then: (_v, option) => (option?.row ? { mine_id: option.row.mine_id || '', factory_id: option.row.factory_id || '', ...(option.row.rate_per_ton ? { rate_per_ton: option.row.rate_per_ton } : {}) } : {}), hint: order && Number(f.weight_tons) > Number(order.pending_tons) && !trip ? `Only ${tons(order.pending_tons)} is left on this D.O.` : undefined },
+      checks && { name: 'ready', node: <ReadyCheck form={f} km={f.distance_km || path?.distance_km} /> },
       { name: 'lr_number', label: 'LR number', placeholder: 'Blank gives the next number', upper: true },
       order?.mine_id ? null : { name: 'mine_id', label: 'From mine', type: 'picker', options: nameOptions(lists.mines) },
       order?.factory_id ? null : { name: 'factory_id', label: 'To party', type: 'picker', options: nameOptions(lists.factories) },
       { name: 'distance_km', label: 'Distance, km', type: 'number', placeholder: path ? `${number(path.distance_km)} from the route` : '', hint: f.mine_id && f.factory_id && !path ? 'No route saved for this pair. Add one in Settings to fill this by itself.' : undefined },
       { name: 'weight_tons', label: 'Loaded weight, tons', type: 'number' },
-      seeMoney && { name: 'rate_per_ton', label: 'Rate per ton', type: 'money', hint: Number(f.weight_tons) * Number(f.rate_per_ton) > 0 ? `Freight ${money(f.weight_tons * f.rate_per_ton)}` : undefined },
+      seeMoney && { name: 'rate_per_ton', label: 'Rate per ton', type: 'money', hint: Number(f.weight_tons) * Number(f.rate_per_ton) > 0 ? `Freight ${money(f.weight_tons * f.rate_per_ton)}` : f.rate_per_ton === '' && !order?.rate_per_ton && f.mine_id && f.factory_id ? <ListRate mine={f.mine_id} party={f.factory_id} day={f.trip_date} saved={Boolean(trip) && trip.mine_id === f.mine_id && trip.factory_id === f.factory_id} set={(rate) => put.current?.({ rate_per_ton: rate })} /> : undefined },
       (trip?.received_tons || ['delivered', 'closed'].includes(trip?.status) || f.status === 'delivered') && { name: 'received_tons', label: 'Received at party, tons', type: 'number' },
       { heading: 'E-way bill' }, { name: 'eway_bill_no', label: 'E-way bill number', max: 20, placeholder: '12 digits' }, { name: 'eway_valid_until', label: 'Valid until', type: 'date', hint: ewayHint(f.distance_km || path?.distance_km) }, { name: 'goods', label: 'Goods on the LR', placeholder: 'As set in Settings' },
       { heading: 'Trip costs', note: 'Add these later if you do not have them yet' }, ...costFields({ market, seeMoney }),
@@ -80,10 +117,11 @@ export function TripForm({ trip, copy, onClose, onSaved }) {
         if (!f.driver_id) { delete input.driver_id; input.driver_name = f.driver_name; }
         if (trip) input.updated_at = seen;
         else input.status = f.trip_date < today() && !['delivered', 'in_transit'].includes(f.status) ? 'delivered' : f.status; // a draft can be from yesterday
-        const saved = trip ? await api.put(`/trips/${trip.id}`, input) : await api.post('/trips', input);
+        const send = (reason) => { const all = reason ? { ...input, start_reason: reason } : input; return trip ? api.put(`/trips/${trip.id}`, all) : api.post('/trips', all); };
+        const saved = await startTrip(send, { can, confirm, otherwise: trip ? 'Choose another truck or driver, or ask them to make this change.' : 'Save the trip as planned, then ask them to start it.' });
         toast(trip ? 'Trip saved' : `Trip ${saved.lr_number} saved`);
         onSaved(saved);
-      }} />
+      }}>{(_form, set) => { put.current = set; return null; }}</FormDialog>
   );
 }
 
@@ -119,7 +157,7 @@ function List() {
             { key: 'd', label: 'Date', render: (t) => <>{date(t.trip_date)}<small>{t.lr_number}</small></> },
             { key: 'v', label: 'Truck', main: true, render: (t) => <><Plate small no={t.vehicle_no} market={t.ownership === 'market'} /> <Tag value={t.status} /></> },
             { key: 'n', label: 'Driver', render: (t) => t.driver_name }, { key: 'r', label: 'Route', render: (t) => <>{route(t.mine_name, t.factory_name)}{t.return_party_name && <small>Return load for {t.return_party_name}</small>}{t.do_number && <small>D.O. {t.do_number}</small>}</> },
-            { key: 'w', label: 'Loaded', num: true, render: (t) => <>{tons(t.weight_tons)}{Number(t.shortage_tons) > 0 && <small className="text-red">{tons(t.shortage_tons)} short</small>}</> },
+            { key: 'w', label: 'Loaded', num: true, render: (t) => <>{tons(t.weight_tons)}{Number(t.shortage_tons) > 0 && <small className={Number(t.shortage_over_tons) > 0 ? 'text-red' : ''}>{tons(t.shortage_tons)} short{Number(t.shortage_over_tons) > 0 && Number(t.shortage_over_tons) < Number(t.shortage_tons) ? `, ${tons(t.shortage_over_tons)} above limit` : ''}</small>}</> },
             seeMoney && { key: 'f', label: 'Freight', num: true, render: (t) => money(t.freight) }, seeMoney && { key: 'e', label: 'Costs', num: true, render: (t) => money(t.total_expense) },
             seeMoney && { key: 'p', label: 'Profit', num: true, render: (t) => <span className={Number(t.profit) < 0 ? 'text-red' : ''}>{money(t.profit)}</span> }
           ]} />
@@ -143,6 +181,15 @@ function historyLine(entry) {
   return lines.map(([k, [from, to]]) => `${words(k)}: ${show(from)} to ${show(to)}`).join('. ') || 'Updated';
 }
 
+const claimKinds = { toll: 'Toll', diesel: 'Diesel', repair: 'Repair', food: 'Food', loading: 'Loading', police: 'Police', other: 'Other' };
+/** What the driver spent and typed on his phone. The office answers these under Driver expenses. */
+function TripClaims({ trip }) {
+  const load = useLoad('/claims');
+  const rows = (load.data || []).filter((c) => c.trip_id === trip.id && c.status !== 'refused');
+  if (!rows.length) return null;
+  return <Panel title="Typed by the driver" note="Accepted ones are already in the costs above" actions={<a href="#/claims">Driver expenses</a>} flush><Table rows={rows} columns={[{ key: 'k', label: 'For', main: true, render: (c) => <>{claimKinds[c.kind]}<small>{[c.litres && `${number(c.litres, 1)} litres`, c.notes].filter(Boolean).join(', ')}</small></> }, { key: 's', label: 'State', render: (c) => <Tag tone={c.status === 'accepted' ? 'green' : 'amber'}>{c.status === 'accepted' ? 'Accepted' : 'Waiting'}</Tag> }, { key: 'd', label: 'Spent', render: (c) => dateTime(c.spent_at) }, { key: 'a', label: 'Amount', num: true, render: (c) => moneyExact(c.amount) }]} /></Panel>;
+}
+
 function Detail({ id }) {
   const load = useLoad(`/trips/${id}`, { every: 60000 });
   const can = useCan();
@@ -151,7 +198,7 @@ function Detail({ id }) {
   const t = load.data;
   const costsBefore = useMemo(() => t || {}, [open]); // what the costs form started from, so only real changes are sent
   const done = () => { setOpen(''); load.reload(); };
-  const move = async (status, extra, message) => { if (await attempt(() => api.post(`/trips/${id}/status`, { status, ...extra }), message || `Trip is now ${stages[status].toLowerCase()}`)) done(); };
+  const move = async (status, extra, message) => { if (await attempt(() => startTrip((reason) => api.post(`/trips/${id}/status`, { status, ...extra, ...(reason && { start_reason: reason }) }), { can, confirm, otherwise: 'Ask them to start this trip.' }), message || `Trip is now ${stages[status].toLowerCase()}`)) done(); };
   if (!t) return <Page title="Trip" back={['trips', '#/trips']}><Loaded load={load}>{() => null}</Loaded></Page>;
   const seeMoney = can('money.view');
   const write = can('trips.write') && !['closed', 'cancelled'].includes(t.status);
@@ -171,24 +218,26 @@ function Detail({ id }) {
       {next && write && <Button kind="primary" onClick={step}>{next[1]}</Button>}</>}>
       <div className="stack">
         {t.status === 'cancelled' ? <Notice>Cancelled: {t.cancel_reason}</Notice> : <TripRoad key={id} id={id} stage={order.indexOf(t.status)} stages={order} halted={Boolean(halt)}><ol className="steps" style={{ padding: 0, listStyle: 'none' }}>{order.map((s) => <li key={s} className={s === t.status ? 'now' : order.indexOf(s) < order.indexOf(t.status) ? 'done' : ''} aria-current={s === t.status ? 'step' : undefined}>{stages[s]}{s === 'in_transit' && t.loaded_at && <small className="quiet"><br />{dateTime(t.loaded_at)}</small>}{s === 'delivered' && t.delivered_at && <small className="quiet"><br />{dateTime(t.delivered_at)}</small>}</li>)}</ol></TripRoad>}
+        {t.start_override && <Notice tone="amber">Allowed to start with a reason: {readable(t.start_override)}</Notice>}
         {halt && <Notice>{haltTypes[halt.halt_type]} for {since(halt.started_at)}{halt.location ? `, ${halt.location}` : ''}. {halt.notes} {write && <Button onClick={() => attempt(() => api.post(`/trips/${id}/halts/end`), 'Marked as moving again').then(done)}>Moving again</Button>}</Notice>}
         <div className="cols cols-main">
           <div className="stack">
             <Panel title="Load">
-              <Facts items={[['Loaded', tons(t.weight_tons)], ['Received', tons(t.received_tons)], ['Short', Number(t.shortage_tons) > 0 ? tons(t.shortage_tons) : t.received_tons ? 'None' : '–', Number(t.shortage_tons) > 0 ? 'red' : ''], ['Distance', t.distance_km ? `${number(t.distance_km)} km` : '–'],
+              <Facts items={[['Loaded', tons(t.weight_tons)], ['Received', tons(t.received_tons)], ['Short', Number(t.shortage_tons) > 0 ? shortText(t) : t.received_tons ? 'None' : '–', Number(t.shortage_over_tons) > 0 ? 'red' : ''], ['Distance', t.distance_km ? `${number(t.distance_km)} km` : '–'],
                 ['Delivery order', t.do_number ? <a href={`#/orders/${t.delivery_order_id}`}>{t.do_number}</a> : '–'], ['Unloading slip', t.pod_received ? 'Received' : ['delivered', 'closed'].includes(t.status) ? <Warn>Not yet</Warn> : '–'],
                 ['Diesel average', t.mileage ? <span className={t.abnormal_diesel ? 'text-red' : ''}>{t.mileage} km/l{t.abnormal_diesel ? ', high use' : ''}</span> : '–']]} />
               {t.notes && <p style={{ marginTop: 12 }}>{t.notes}</p>}
             </Panel>
             <Panel title="LR and e-way bill" actions={<>{write && <Button onClick={() => setOpen('eway')}>{t.eway_bill_no ? 'Change e-way bill' : 'Add e-way bill'}</Button>}<a className="btn btn-plain" href={`#/trips/${id}/lr`}>Print LR</a></>}>
               <Facts items={[['LR number', t.lr_number], ['E-way bill', t.eway_bill_no || (['loading', 'in_transit'].includes(t.status) ? <Warn>Not added</Warn> : '–')], ['Valid until', t.eway_valid_until ? date(t.eway_valid_until) : '–', ['loading', 'in_transit'].includes(t.status) && t.eway_valid_until && t.eway_valid_until <= today() ? 'red' : '']]} />
-              {t.status === 'in_transit' && t.eway_valid_until && t.eway_valid_until <= today() && <p className="text-red" style={{ marginTop: 8 }}>{t.eway_valid_until < today() ? 'It has ended.' : 'It ends tonight.'} It can be extended on the e-way bill site from 8 hours before it ends until 8 hours after.</p>}
+              {t.status === 'in_transit' && t.eway_valid_until && t.eway_valid_until <= today() && <p className="text-red" style={{ marginTop: 8 }}>{t.eway_valid_until < today() ? 'It has ended.' : 'It ends tonight.'} It can be extended from 8 hours before it ends until 8 hours after. <a href="#/eway">See the hours</a></p>}
             </Panel>
             {t.return_party_name && <Panel title="Return load"><Facts items={[['Party', t.return_party_name], ['Route', route(t.return_from_name, t.return_to_name)], ['Weight', tons(t.return_weight_tons)], seeMoney && ['Freight', money(t.return_freight)], t.return_notes && ['Carried', t.return_notes]]} /></Panel>}
             <Panel title="Costs" actions={write && <Button onClick={() => setOpen('costs')}>Edit costs</Button>} flush>
               <Table rowKey={(r) => r[0]} rows={[['Diesel', t.diesel_cost, `${number(t.diesel_litres, 1)} litres${t.diesel_by_driver ? ', paid by driver' : ''}`], ['Toll', t.toll, t.toll_by_driver ? 'paid by driver' : ''], ['Driver bhatta', t.driver_allowance], ['Other', t.other_expenses], t.ownership === 'market' && seeMoney && ['Truck hire', t.hire_charges, t.owner_name]].filter(Boolean)}
                 columns={[{ key: 'a', label: 'Cost', render: (r) => <>{r[0]}{r[2] && <small>{r[2]}</small>}</> }, { key: 'b', label: 'Amount', num: true, render: (r) => moneyExact(r[1]) }]} foot={seeMoney ? { a: 'Total', b: moneyExact(t.total_expense) } : undefined} />
             </Panel>
+            {can('cash.view') && t.ownership === 'own' && <TripClaims trip={t} />}
             {(t.slips?.length > 0 || t.tolls?.length > 0) && <Panel title="Slips and FASTag behind these costs" flush><Table rowKey={(r) => r.id} max={20} rows={[...t.slips.map((x) => ({ id: x.id, when: date(x.entry_date), what: <a href={`#/shops/${x.supplier_id}`}>{x.supplier_name}</a>, note: [words(x.item), x.litres && `${number(x.litres, 1)} litres`, x.bill_no].filter(Boolean).join(', '), amount: x.amount })), ...t.tolls.map((x) => ({ id: x.id, when: dateTime(x.paid_at), what: x.plaza || 'Toll', note: 'FASTag', amount: x.amount }))]}
               columns={[{ key: 'w', label: 'When', render: (r) => r.when }, { key: 'n', label: 'Where', main: true, render: (r) => <>{r.what}<small>{r.note}</small></> }, { key: 'a', label: 'Amount', num: true, render: (r) => moneyExact(r.amount) }]} /></Panel>}
             <Panel><Files type="trip" id={id} canAdd={can('trips.write')} label="Loading slip, unloading slip, photos" /></Panel>

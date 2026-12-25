@@ -29,7 +29,7 @@ const newTrip = async (page, extra = {}) => {
   return api(page, '/trips', 'POST', { trip_date: (await api(page, '/board')).date, vehicle_id: v.id, driver_id: v.last_driver_id || undefined, driver_name: v.last_driver_id ? undefined : 'Screen Test', mine_id: mines[0].id, factory_id: parties[0].id, weight_tons: 30, rate_per_ton: 1000, status: 'in_transit', ...extra });
 };
 
-const screens = ['', 'trips', 'orders', 'trucks', 'drivers', 'papers', 'challans', 'workshop', 'invoices', 'invoices/new', 'payments', 'hired', 'shops', 'tolls', 'bank', 'save', 'statistics', 'reports', 'sheet', 'settings', 'settings/places', 'settings/logins', 'settings/history', 'settings/backups', 'settings/phone'];
+const screens = ['', 'trips', 'orders', 'trucks', 'drivers', 'papers', 'challans', 'workshop', 'invoices', 'invoices/new', 'payments', 'hired', 'shops', 'tolls', 'bank', 'save', 'statistics', 'reports', 'sheet', 'settings', 'settings/places', 'settings/logins', 'settings/history', 'settings/backups', 'settings/phone', 'settings/security', 'plan', 'eway', 'tyres', 'accidents', 'collections', 'claims', 'salaries', 'salaries/loans', 'rates', 'quotes', 'cashflow'];
 for (const [name, size] of [['desktop', { width: 1360, height: 860 }], ['phone', { width: 390, height: 800 }]]) {
   test(`every screen opens and fits, ${name}`, async ({ page }) => {
     test.setTimeout(120000);

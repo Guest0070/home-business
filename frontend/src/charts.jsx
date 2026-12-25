@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { date, money, moneyShort } from './lib/format.js';
 
-function useWidth() {
+export function useWidth() {
   const ref = useRef(null);
   const [width, setWidth] = useState(640);
   useEffect(() => { const o = new ResizeObserver(([e]) => setWidth(Math.max(260, e.contentRect.width))); o.observe(ref.current); return () => o.disconnect(); }, []);
   return [ref, width];
 }
-const niceStep = (span) => { const raw = span / 4; const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw); };
+export const niceStep = (span) => { const raw = span / 4; const p = 10 ** Math.floor(Math.log10(raw || 1)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw); };
 
 /** Freight and costs side by side for each day or month; hover or tap for the exact figures. */
 export function EarningsChart({ rows }) {
